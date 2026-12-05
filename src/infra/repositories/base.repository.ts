@@ -40,9 +40,9 @@ import type {
   RepositoryConfig,
 } from '@/infra/base/base.types';
 
-type OneOpts<E> = FindOneOptions<E, never, '*', never>;
-type FailOpts<E> = FindOneOrFailOptions<E, never, '*', never>;
-type ManyOpts<E> = FindOptions<E, never, '*', never>;
+type OneOpts<E extends object> = FindOneOptions<E, never, '*', never>;
+type FailOpts<E extends object> = FindOneOrFailOptions<E, never, '*', never>;
+type ManyOpts<E extends object> = FindOptions<E, never, '*', never>;
 
 export const getRepoToken = (entity: EntityClass<AnyEntity>): string =>
   `BASE_REPO:${entity.name}`;
