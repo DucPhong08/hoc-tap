@@ -45,11 +45,91 @@ export default defineConfig(
       '@typescript-eslint/no-unsafe-call': 'error',
       '@typescript-eslint/require-await': 'warn',
       'no-prototype-builtins': 'error',
+
+      // Bước 2 (Nỗi đau 7): tạm đặt mức 'warn' để đo vi phạm hiện có, nâng lên 'error' ở Bước 6
+      '@typescript-eslint/consistent-type-imports': [
+        'warn',
+        {
+          prefer: 'type-imports',
+          fixStyle: 'inline-type-imports',
+          disallowTypeAnnotations: true,
+        },
+      ],
+      'no-restricted-syntax': [
+        'warn',
+        {
+          selector: 'TSEnumDeclaration',
+          message:
+            'Cấm dùng enum; hãy dùng hằng object as const và suy luận union type.',
+        },
+        {
+          selector: 'ExportAllDeclaration',
+          message:
+            'Cấm dùng barrel export * from ...; hãy import trực tiếp từ file nguồn.',
+        },
+      ],
     },
   },
 
   {
-    files: ['**/*.spec.ts', '**/*.test.ts'],
+    files: ['src/**/*.ts'],
+    ignores: ['**/*.spec.ts', '**/*.test.ts'],
+    rules: {
+      'max-lines': [
+        'warn',
+        { max: 400, skipBlankLines: true, skipComments: true },
+      ],
+      'max-lines-per-function': [
+        'warn',
+        { max: 80, skipBlankLines: true, skipComments: true },
+      ],
+      'max-params': ['warn', 4],
+      'max-depth': ['warn', 3],
+    },
+  },
+
+  {
+    files: [
+      'src/infra/base/**/*.ts',
+      'src/infra/crud/**/*.ts',
+      'src/infra/excel/**/*.ts',
+    ],
+    rules: {
+      'no-restricted-imports': [
+        'warn',
+        {
+          paths: [
+            {
+              name: 'express',
+              message:
+                'Tầng base và excel không được import trực tiếp từ express.',
+            },
+          ],
+        },
+      ],
+    },
+  },
+
+  {
+    files: ['src/modules/**/*controller.ts'],
+    rules: {
+      'no-restricted-imports': [
+        'warn',
+        {
+          patterns: [
+            {
+              group: ['@mikro-orm/*', '**/repositories/**', '*repository*'],
+              message:
+                'Controller cấm import trực tiếp ORM hoặc Repository; chỉ giao tiếp qua Service.',
+            },
+          ],
+        },
+      ],
+    },
+  },
+
+  {
+    files: ['**/*.spec.ts', '**/*.test.ts', 'test/**/*.ts'],
     languageOptions: {
       globals: {
         ...globals.jest,
@@ -64,7 +144,10 @@ export default defineConfig(
 
   {
     rules: {
-      'prettier/prettier': ['error', { endOfLine: 'auto' }],
+      'prettier/prettier': [
+        'error',
+        { endOfLine: 'auto' },
+      ],
     },
   },
 );
