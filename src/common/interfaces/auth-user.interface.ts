@@ -1,4 +1,4 @@
-import { Role } from '@/common/constants/role.constant';
+import type { Role } from '@/common/constants/role.constant';
 
 export interface IAuthUser {
   id: string;

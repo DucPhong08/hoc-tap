@@ -10,11 +10,13 @@ import { ApiParam, ApiTags } from '@nestjs/swagger';
 import { Auditable } from '@/common/decorators/auditable.decorator';
 import { Authorize } from '@/common/decorators/authorize.decorator';
 import { Role } from '@/common/constants/role.constant';
-import { AuditAction } from '@/modules/audit-logs/enums/audit-action.enum';
-import type { SettingValue } from '../constants/setting-key.constant';
+import { AuditAction } from '@/modules/audit-logs/constants/audit-log.constant';
+import {
+  SettingKey,
+  type SettingValue,
+} from '../constants/setting-key.constant';
 import { UpdateSettingDto } from '../dto/update-setting.dto';
-import { Setting } from '../entities/setting.entity';
-import { SettingKey } from '../enums/setting-key.enum';
+import type { Setting } from '../entities/setting.entity';
 import { SettingService } from '../services/setting.service';
 @ApiTags('settings')
 @Controller('settings')

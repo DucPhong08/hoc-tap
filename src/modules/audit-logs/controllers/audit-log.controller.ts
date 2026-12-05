@@ -6,8 +6,8 @@ import {
   Query,
 } from '@nestjs/common';
 import { ApiQuery } from '@nestjs/swagger';
-import { Authorize } from '@/common/decorators/authorize.decorator';
 import { Role } from '@/common/constants/role.constant';
+import { Authorize } from '@/common/decorators/authorize.decorator';
 import { BaseController } from '@/infra/base/base.controller';
 import { AuditLogResource } from '../audit-log.resource';
 import { AuditLogService } from '../services/audit-log.service';
@@ -20,13 +20,16 @@ export class AuditLogController extends BaseController(AuditLogResource) {
 
   @Delete('cleanup')
   @Authorize(Role.ADMIN)
-  @ApiQuery({ name: 'days', required: true, type: Number })
+  @ApiQuery({ name: 'days', required: false, type: Number, example: 90 })
   async cleanup(
     @Query(
       'days',
-      new ParseIntPipe({ errorHttpStatusCode: HttpStatus.BAD_REQUEST }),
+      new ParseIntPipe({
+        optional: true,
+        errorHttpStatusCode: HttpStatus.BAD_REQUEST,
+      }),
     )
-    days: number,
+    days = 90,
   ): Promise<{ deleted: number }> {
     const deleted = await this.auditLogService.cleanup(days);
     return { deleted };

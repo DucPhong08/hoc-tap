@@ -6,14 +6,14 @@ import autocannon from 'autocannon';
 import { ValidationPipe } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import { ThrottlerGuard } from '@nestjs/throttler';
-import { MikroORM } from '@mikro-orm/core';
+import type { MikroORM } from '@mikro-orm/core';
 import * as bcrypt from 'bcrypt';
 import { AppModule } from '@/app.module';
 import { AllExceptionsFilter } from '@/common/filters/all-exceptions.filter';
 import { Role } from '@/common/constants/role.constant';
 import { DB_ORMS } from '@/database/database.constants';
 import { User } from '@/modules/users/entities/user.entity';
-import { SettingKey } from '@/modules/settings/enums/setting-key.enum';
+import { SettingKey } from '@/modules/settings/constants/setting-key.constant';
 
 interface AuthLoginData {
   accessToken: string;

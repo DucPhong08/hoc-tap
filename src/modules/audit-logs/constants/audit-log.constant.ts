@@ -3,6 +3,14 @@ import type { AuditLog } from '../entities/audit-log.entity';
 export const AUDIT_LOG_KEY = 'audit-log';
 export const AUDIT_LOG_METADATA = '__audit_log_metadata__';
 
+export const AuditAction = {
+  CREATE: 'CREATE',
+  UPDATE: 'UPDATE',
+  DELETE: 'DELETE',
+} as const;
+
+export type AuditAction = (typeof AuditAction)[keyof typeof AuditAction];
+
 export interface AuditLogProps {
   action?: string;
   description?: string;

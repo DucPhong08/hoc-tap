@@ -12,7 +12,7 @@ import { DB_ORMS } from '@/database/database.constants';
 import { BaseController } from '@/infra/base/base.controller';
 import { defineResource } from '@/infra/base/resource';
 import { AuditLog } from '@/modules/audit-logs/entities/audit-log.entity';
-import { SettingKey } from '@/modules/settings/enums/setting-key.enum';
+import { SettingKey } from '@/modules/settings/constants/setting-key.constant';
 import { CreateUserDto } from '@/modules/users/dto/create-user.dto';
 import { UpdateUserDto } from '@/modules/users/dto/update-user.dto';
 import { User } from '@/modules/users/entities/user.entity';
