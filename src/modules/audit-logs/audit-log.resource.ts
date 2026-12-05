@@ -1,0 +1,24 @@
+import { defineResource } from '@/infra/crud';
+import { AuditLog } from './entities/audit-log.entity';
+
+export const AuditLogResource = defineResource({
+  entity: AuditLog,
+  path: 'audit-logs',
+  routes: {
+    only: ['list', 'many', 'getById'],
+  },
+  query: {
+    filterable: [
+      'uId',
+      'uEmail',
+      'action',
+      'entityType',
+      'entityId',
+      'method',
+      'requestType',
+      'createdAt',
+    ],
+    sortable: ['createdAt', 'action'],
+    searchable: ['uEmail', 'description', 'endpoint', 'entityId'],
+  },
+});

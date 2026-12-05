@@ -1,21 +1,34 @@
-import { OmitType } from '@nestjs/swagger';
-import { MaxLength, MinLength } from 'class-validator';
-import { User } from '../entities/user.entity';
+import {
+  IsEmail,
+  IsNotEmpty,
+  IsOptional,
+  IsString,
+  MaxLength,
+  MinLength,
+} from 'class-validator';
 
-export class CreateUserDto extends OmitType(User, [
-  'id',
-  'createdAt',
-  'updatedAt',
-  'deletedAt',
-  'role',
-  'provider',
-  'isActive',
-  'failedLoginAttempts',
-  'lockedUntil',
-  'sessions',
-  'sessionId',
-] as const) {
+export class CreateUserDto {
+  @IsEmail()
+  @MaxLength(150)
+  email!: string;
+
+  @IsString()
   @MinLength(8)
   @MaxLength(100)
-  declare password?: string;
+  password!: string;
+
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(150)
+  firstName!: string;
+
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(150)
+  lastName!: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  avatar?: string;
 }

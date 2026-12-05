@@ -1,52 +1,29 @@
 import { Injectable, CanActivate, ExecutionContext } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
-import { Request } from 'express';
+import type { Request } from 'express';
 import { ROLES_KEY } from '../decorators/authorize.decorator';
-import { Role } from '@/common/constants/role.constant';
-import type { IAuthUser } from '@/common/interfaces/auth-user.interface';
-
 import { IS_PUBLIC_KEY } from '../decorators/public.decorator';
-
-interface RequestWithUser extends Omit<Request, 'user'> {
-  user?: IAuthUser;
-}
+import { Role } from '@/common/constants/role.constant';
 
 @Injectable()
 export class RolesGuard implements CanActivate {
-  constructor(private reflector: Reflector) {}
+  constructor(private readonly reflector: Reflector) {}
 
   canActivate(context: ExecutionContext): boolean {
-    const isPublic = this.reflector.getAllAndOverride<boolean>(IS_PUBLIC_KEY, [
-      context.getHandler(),
-      context.getClass(),
-    ]);
-
-    if (isPublic) {
+    const targets = [context.getHandler(), context.getClass()];
+    if (this.reflector.getAllAndOverride<boolean>(IS_PUBLIC_KEY, targets)) {
       return true;
     }
 
-    const requiredRoles = this.reflector.getAllAndOverride<string[]>(
+    const required = this.reflector.getAllAndOverride<Role[]>(
       ROLES_KEY,
-      [context.getHandler(), context.getClass()],
+      targets,
     );
+    if (!required?.length) return false;
 
-    if (!requiredRoles || requiredRoles.length === 0) {
-      return true;
-    }
+    const { user } = context.switchToHttp().getRequest<Request>();
+    if (!user) return false;
 
-    const request = context.switchToHttp().getRequest<RequestWithUser>();
-    const user = request.user;
-    if (!user) {
-      return false;
-    }
-
-    const userRoles = user.roles ?? (user.role ? [user.role] : []);
-
-    // Superuser ADMIN bypasses all checks
-    if (userRoles.includes(Role.ADMIN)) {
-      return true;
-    }
-
-    return requiredRoles.some((role) => userRoles.includes(role));
+    return user.role === Role.ADMIN || required.includes(user.role);
   }
 }

@@ -1,16 +1,12 @@
 import { Module } from '@nestjs/common';
-import { Entity } from '@/common/enums/entity.enum';
-import { RepositoryProvider } from '@/infra/repositories/common/repository';
+import { provideRepo } from '@/infra/crud';
 import { SettingController } from './controllers/setting.controller';
+import { Setting } from './entities/setting.entity';
 import { SettingService } from './services/setting.service';
-import { SettingRepository } from './repositories/setting.repository';
 
 @Module({
   controllers: [SettingController],
-  providers: [
-    RepositoryProvider(Entity.SETTING, SettingRepository),
-    SettingService,
-  ],
+  providers: [provideRepo(Setting), SettingService],
   exports: [SettingService],
 })
 export class SettingsModule {}

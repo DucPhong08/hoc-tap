@@ -1,16 +1,13 @@
 import type { AuditLog } from '../entities/audit-log.entity';
 
 export const AUDIT_LOG_KEY = 'audit-log';
-
-export const AUDITABLE_KEY = AUDIT_LOG_KEY;
-
 export const AUDIT_LOG_METADATA = '__audit_log_metadata__';
 
 export interface AuditLogProps {
   action?: string;
   description?: string;
   sourceId?: string;
-  metadata?: Record<string, any>;
+  metadata?: Record<string, unknown>;
   logResponse?: boolean;
   logError?: boolean;
   uId?: string;
@@ -19,4 +16,9 @@ export interface AuditLogProps {
   uEmail?: string;
 }
 
-export type LogActionData = Partial<AuditLog>;
+export type LogActionData = Omit<
+  Partial<AuditLog>,
+  'id' | 'createdAt' | 'updatedAt' | 'action'
+> & {
+  action: string;
+};

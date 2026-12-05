@@ -1,22 +1,30 @@
-import type { CacheConfig } from '@/infra/cache/cache.interface';
-import { mode, num, required, secret, str } from './env';
+import { type AppMode, mode, num, required, secret, str } from './env';
 
 export interface AppConfig {
-  mode: 'development' | 'production' | 'test';
+  mode: AppMode;
   host: string;
   port: number;
-  timeout?: number;
+  timeout: number;
 }
 
 export interface AuthConfig {
   jwtSecret: string;
   jwtExpiresIn: string;
-  jwtRefreshSecret: string;
   jwtRefreshExpiresIn: string;
   jwtIssuer: string;
   jwtAudience: string;
   bcryptRounds: number;
-  refreshGracePeriodSeconds: number;
+}
+
+export interface CacheConfig {
+  ttl: number;
+  prefix: string;
+  redis?: {
+    host: string;
+    port: number;
+    password?: string;
+    db: number;
+  };
 }
 
 export interface OAuthProviderConfig {
@@ -48,17 +56,15 @@ export default (): AppConfiguration => ({
     mode: mode(),
     host: str('HOST') ?? '0.0.0.0',
     port: num('PORT') ?? 3000,
-    timeout: num('REQUEST_TIMEOUT_MS') ?? 15000,
+    timeout: num('REQUEST_TIMEOUT_MS') ?? 15_000,
   },
   auth: {
     jwtSecret: secret('JWT_SECRET', 'dev-access-secret'),
     jwtExpiresIn: str('JWT_EXPIRES_IN') ?? '15m',
-    jwtRefreshSecret: secret('JWT_REFRESH_SECRET', 'dev-refresh-secret'),
     jwtRefreshExpiresIn: str('JWT_REFRESH_EXPIRES_IN') ?? '7d',
     jwtIssuer: str('JWT_ISSUER') ?? 'app-auth',
     jwtAudience: str('JWT_AUDIENCE') ?? 'app-client',
     bcryptRounds: num('BCRYPT_ROUNDS') ?? 10,
-    refreshGracePeriodSeconds: num('REFRESH_GRACE_PERIOD_SECONDS') ?? 15,
   },
   cache: {
     ttl: num('CACHE_TTL') ?? 300,

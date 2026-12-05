@@ -1,109 +1,73 @@
-import { BadRequestException, Injectable } from '@nestjs/common';
+import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import * as bcrypt from 'bcrypt';
-import { BaseService } from '@/infra/services/base.service';
-import { Entity } from '@/common/enums/entity.enum';
-import { InjectRepository } from '@/infra/repositories/common/repository';
-import { User } from '../entities/user.entity';
-import type { IUserRepository } from '../repositories/user-repository.interface';
-import type { FindQuery } from '@/common/interfaces/repository.interface';
-import type { IAuthUser } from '@/common/interfaces/auth-user.interface';
 import type { AuthConfig } from '@/config/configuration';
-import type { UpdateProfileDto } from '../dto/update-user.dto';
+import {
+  BaseRepository,
+  CrudService,
+  InjectRepo,
+  type ServiceContext,
+} from '@/infra/crud';
+import type { CreateUserDto } from '../dto/create-user.dto';
+import type { UpdateProfileDto, UpdateUserDto } from '../dto/update-user.dto';
+import { User } from '../entities/user.entity';
 
 @Injectable()
-export class UserService extends BaseService<User> {
+export class UserService extends CrudService<
+  User,
+  CreateUserDto,
+  UpdateUserDto
+> {
   constructor(
-    @InjectRepository(Entity.USER)
-    private readonly userRepository: IUserRepository,
-    private readonly configService: ConfigService,
+    @InjectRepo(User) repo: BaseRepository<User>,
+    private readonly config: ConfigService,
   ) {
-    super(userRepository);
+    super(repo);
   }
 
-  private async hashPassword(password: string): Promise<string> {
-    const rounds =
-      this.configService.get<AuthConfig>('auth')?.bcryptRounds ?? 10;
-    return bcrypt.hash(password, rounds);
+  private hash(raw: string): Promise<string> {
+    const rounds = this.config.get<AuthConfig>('auth')?.bcryptRounds ?? 10;
+    return bcrypt.hash(raw, rounds);
   }
 
-  private formatEmail(email: string): string {
-    return email.toLowerCase().trim();
-  }
-
-  private async checkUniqueEmail(
-    email: string,
-    query?: FindQuery<User>,
-    currentEmail?: string,
-  ): Promise<void> {
-    if (currentEmail && email === currentEmail) {
-      return;
-    }
-
-    const emailExists = await this.userRepository.exists({ email }, query);
-
-    if (emailExists) {
-      throw new BadRequestException('error-user-exist');
-    }
-  }
-
-  async create(
-    user: IAuthUser,
-    data: Partial<User>,
-    query?: FindQuery<User>,
+  override async create(
+    dto: CreateUserDto,
+    ctx?: ServiceContext,
   ): Promise<User> {
-    const payload = { ...data };
-
-    if (payload.email) {
-      payload.email = this.formatEmail(payload.email);
-      await this.checkUniqueEmail(payload.email, query);
-    }
-
-    if (payload.password) {
-      payload.password = await this.hashPassword(payload.password);
-    }
-
-    return super.create(user, payload, query);
+    const password = await this.hash(dto.password);
+    return super.create({ ...dto, password }, ctx);
   }
 
-  async updateById(
-    user: IAuthUser,
+  override async updateById(
     id: string,
-    data: Partial<User>,
-    query?: FindQuery<User>,
-  ): Promise<User | null> {
-    const existingUser = await this.getById(user, id, query);
-    if (!existingUser) {
-      return null;
-    }
-
-    const payload = { ...data };
-
-    if (payload.email) {
-      payload.email = this.formatEmail(payload.email);
-      await this.checkUniqueEmail(payload.email, query, existingUser.email);
-    }
-
-    if (payload.password) {
-      payload.password = await this.hashPassword(payload.password);
-    }
-
-    return super.updateById(user, id, payload, query);
+    dto: UpdateUserDto,
+    ctx?: ServiceContext,
+  ): Promise<User> {
+    const next = dto.password
+      ? { ...dto, password: await this.hash(dto.password) }
+      : dto;
+    return super.updateById(id, next, ctx);
   }
 
-  async updateProfile(
-    user: IAuthUser,
-    dto: UpdateProfileDto,
-  ): Promise<User | null> {
-    if (!user.id) {
-      throw new BadRequestException('error-invalid-user-id');
+  updateProfile(userId: string, dto: UpdateProfileDto): Promise<User> {
+    return this.updateById(userId, dto);
+  }
+
+  override async beforeImportSave(
+    rows: CreateUserDto[],
+  ): Promise<Partial<User>[]> {
+    const out: Partial<User>[] = [];
+    const batchSize = 32;
+    for (let i = 0; i < rows.length; i += batchSize) {
+      const slice = rows.slice(i, i + batchSize);
+      const hashed = await Promise.all(
+        slice.map(async (row) => ({
+          ...row,
+          password: await this.hash(row.password),
+        })),
+      );
+      out.push(...hashed);
     }
-
-    const payload: Partial<User> = {};
-    if (dto.firstName !== undefined) payload.firstName = dto.firstName;
-    if (dto.lastName !== undefined) payload.lastName = dto.lastName;
-    if (dto.avatar !== undefined) payload.avatar = dto.avatar;
-
-    return super.updateById(user, user.id, payload);
+    return out;
   }
 }

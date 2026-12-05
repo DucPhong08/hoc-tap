@@ -1,29 +1,37 @@
-import { Entity, PrimaryKey, Property } from '@mikro-orm/core';
-import { IsOptional } from 'class-validator';
-import { v4 as uuidv4 } from 'uuid';
+import { randomUUID } from 'node:crypto';
+import {
+  Entity,
+  Filter,
+  type Opt,
+  PrimaryKey,
+  Property,
+} from '@mikro-orm/core';
 
-function isMongoDriver(): boolean {
-  return !process.env.DB_MAIN_DRIVER?.toLowerCase().includes('postgres');
-}
+export const SOFT_DELETE_FILTER = 'softDelete';
 
 @Entity({ abstract: true })
 export abstract class BaseEntity {
-  @PrimaryKey({
-    type: 'string',
-    ...(isMongoDriver() ? { fieldName: '_id' } : {}),
-    onCreate: () => uuidv4(),
-  })
-  id!: string;
+  static readonly softDelete: boolean = false;
 
-  @Property({ onCreate: () => new Date() })
-  @IsOptional()
-  createdAt: Date = new Date();
+  @PrimaryKey({ type: 'string' })
+  id: Opt<string> = randomUUID();
 
-  @Property({ onCreate: () => new Date(), onUpdate: () => new Date() })
-  @IsOptional()
-  updatedAt: Date = new Date();
+  @Property({ type: 'timestamptz' })
+  createdAt: Opt<Date> = new Date();
 
-  @Property({ nullable: true, default: null })
-  @IsOptional()
-  deletedAt?: Date | null;
+  @Property({ type: 'timestamptz', onUpdate: () => new Date() })
+  updatedAt: Opt<Date> = new Date();
+}
+
+@Entity({ abstract: true })
+@Filter({
+  name: SOFT_DELETE_FILTER,
+  cond: { deletedAt: null },
+  default: true,
+})
+export abstract class SoftDeletableEntity extends BaseEntity {
+  static override readonly softDelete = true;
+
+  @Property({ type: 'timestamptz', nullable: true, default: null })
+  deletedAt: Opt<Date> | null = null;
 }

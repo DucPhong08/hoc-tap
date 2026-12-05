@@ -1,83 +1,66 @@
-import { BadRequestException, Injectable } from '@nestjs/common';
-import { BaseService } from '@/infra/services/base.service';
-import { Entity } from '@/common/enums/entity.enum';
-import { InjectRepository } from '@/infra/repositories/common/repository';
-import type { IAuditLogRepository } from '../repositories/audit-log-repository.interface';
-import { AuditLog } from '../entities/audit-log.entity';
+import { Injectable, Logger } from '@nestjs/common';
+import { Cron, CronExpression } from '@nestjs/schedule';
+import { AppError } from '@/common/errors/app.error';
+import {
+  BaseRepository,
+  CrudService,
+  InjectRepo,
+  type BulkResult,
+} from '@/infra/crud';
 import type { LogActionData } from '../constants/audit-log.constant';
+import { AuditLog } from '../entities/audit-log.entity';
+
+const DEFAULT_RETENTION_DAYS = 90;
 
 @Injectable()
-export class AuditLogService extends BaseService<AuditLog> {
-  private static readonly MAX_QUERY_LIMIT = 100;
+export class AuditLogService extends CrudService<AuditLog> {
+  private readonly logger = new Logger(AuditLogService.name);
 
-  constructor(
-    @InjectRepository(Entity.AUDIT_LOG)
-    protected readonly repository: IAuditLogRepository,
-  ) {
-    super(repository);
+  constructor(@InjectRepo(AuditLog) repo: BaseRepository<AuditLog>) {
+    super(repo);
   }
 
-  async log(data: LogActionData): Promise<AuditLog> {
-    return this.repository.create(data);
+  log(data: LogActionData): Promise<AuditLog> {
+    return this.repo.create(data, { tx: this.repo.fork() });
   }
 
-  async logMany(dataArray: LogActionData[]): Promise<{ n: number }> {
-    if (!dataArray || dataArray.length === 0) {
-      return { n: 0 };
-    }
-
-    return this.repository.insertMany(dataArray);
-  }
-
-  async getUserActions(uId: string, limit = 100): Promise<AuditLog[]> {
-    const safeLimit = this.clampLimit(limit, 100);
-    return this.repository.getMany(
-      { uId },
-      { limit: safeLimit, sort: { createdAt: -1 } },
-    );
-  }
-
-  async getEntityHistory(
-    entityType: string,
-    entityId: string,
-  ): Promise<AuditLog[]> {
-    return this.repository.getMany(
-      { entityType, entityId },
-      { sort: { createdAt: 1 } },
-    );
-  }
-
-  async getRecentActions(limit = 50): Promise<AuditLog[]> {
-    const safeLimit = this.clampLimit(limit, 50);
-    return this.repository.getMany(
-      {},
-      { limit: safeLimit, sort: { createdAt: -1 } },
-    );
+  logMany(rows: LogActionData[]): Promise<BulkResult> {
+    if (!rows.length) return Promise.resolve({ count: 0 });
+    return this.repo.insertMany(rows, { tx: this.repo.fork() });
   }
 
   async cleanup(days: number): Promise<number> {
-    if (!days || days < 1) {
-      throw new BadRequestException(
-        'Số ngày lưu trữ (retention days) phải lớn hơn hoặc bằng 1',
-      );
+    if (!Number.isInteger(days) || days < 1) {
+      throw AppError.badRequest('VALIDATION_ERROR', [
+        {
+          field: 'days',
+          code: 'INVALID_RANGE',
+          message: 'days >= 1',
+        },
+      ]);
     }
 
-    const cutoffDate = new Date();
-    cutoffDate.setDate(cutoffDate.getDate() - days);
-    const result = await this.repository.deleteMany(
-      {
-        createdAt: { $lt: cutoffDate },
-      },
-      { soft: false },
+    const cutoff = new Date();
+    cutoff.setDate(cutoff.getDate() - days);
+    const { count } = await this.repo.deleteMany(
+      { createdAt: { $lt: cutoff } },
+      { hard: true, tx: this.repo.fork() },
     );
-    return result.deleted;
+    this.logger.log(
+      `Audit log cleanup (${days}d retention) removed ${count} records`,
+    );
+    return count;
   }
 
-  private clampLimit(limit: number, defaultLimit: number): number {
-    const parsed = Number(limit);
-    if (!Number.isFinite(parsed) || parsed < 1) {
-      return defaultLimit;
+  @Cron(CronExpression.EVERY_DAY_AT_2AM)
+  async dailyCleanup(): Promise<void> {
+    try {
+      await this.cleanup(DEFAULT_RETENTION_DAYS);
+    } catch (err) {
+      this.logger.error(
+        'Scheduled audit log cleanup failed',
+        err instanceof Error ? err.stack : String(err),
+      );
     }
-    return Math.min(parsed, AuditLogService.MAX_QUERY_LIMIT);
   }
 }

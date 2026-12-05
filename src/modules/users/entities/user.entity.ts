@@ -1,102 +1,60 @@
 import {
-  Entity,
-  Property,
   BeforeCreate,
   BeforeUpdate,
-  OneToMany,
   Collection,
+  Entity,
+  OneToMany,
+  Property,
   type Opt,
 } from '@mikro-orm/core';
-import {
-  IsEmail,
-  IsString,
-  MaxLength,
-  IsOptional,
-  IsBoolean,
-  IsEnum,
-} from 'class-validator';
 import { Exclude } from 'class-transformer';
-import { BaseEntity } from '@/common/entity/base.entity';
-import { Table } from '@/common/enums/entity.enum';
-import { AuthProvider } from '@/modules/auth/enums/auth-provider.enum';
+import { SoftDeletableEntity } from '@/common/entity/base.entity';
 import { Role } from '@/common/constants/role.constant';
+import { AuthProvider } from '@/modules/auth/auth.types';
 import type { SessionEntity } from '@/modules/auth/entities/session.entity';
 
-@Entity({ tableName: Table.USER })
-export class User extends BaseEntity {
-  @IsEmail()
-  @MaxLength(150)
-  @Property({ unique: true })
+@Entity({ tableName: 'users' })
+export class User extends SoftDeletableEntity {
+  @Property({ unique: true, length: 150 })
   email!: string;
 
-  @IsString()
-  @MaxLength(150)
-  @Property({})
+  @Property({ length: 150 })
   firstName!: string;
 
-  @IsString()
-  @MaxLength(150)
-  @Property({})
+  @Property({ length: 150 })
   lastName!: string;
 
-  @IsOptional()
-  @IsString()
   @Exclude({ toPlainOnly: true })
   @Property({ nullable: true, hidden: true })
   password?: string;
 
-  @IsOptional()
-  @IsString()
   @Property({ nullable: true })
   avatar?: string;
 
-  @IsEnum(Role)
   @Property({ default: Role.USER })
-  role: Role = Role.USER;
+  role: Opt<Role> = Role.USER;
 
-  @IsEnum(AuthProvider)
   @Property({ default: AuthProvider.LOCAL })
-  provider: AuthProvider = AuthProvider.LOCAL;
+  provider: Opt<AuthProvider> = AuthProvider.LOCAL;
 
-  @IsOptional()
-  @IsBoolean()
   @Property({ default: true })
-  isActive = true;
+  isActive: Opt<boolean> = true;
 
-  @IsOptional()
-  @Property({ nullable: true, default: 0 })
-  failedLoginAttempts? = 0;
+  @Property({ default: 0 })
+  failedLoginAttempts: Opt<number> = 0;
 
-  @IsOptional()
-  @Property({ nullable: true })
-  lockedUntil?: Date;
+  @Property({ type: 'timestamptz', nullable: true, default: null })
+  lockedUntil?: Opt<Date> | null = null;
 
-  // --- Relations ---
   @Exclude()
   @OneToMany('SessionEntity', (session: SessionEntity) => session.user)
   sessions = new Collection<SessionEntity>(this);
 
-  // --- Runtime Property ---
-  @Exclude()
-  sessionId?: string;
-
-  // --- Lifecycle Hooks ---
   @BeforeCreate()
   @BeforeUpdate()
   normalizeEmail(): void {
     if (this.email) {
-      this.email = this.email.toLowerCase().trim();
+      this.email = this.email.trim().toLowerCase();
     }
-  }
-
-  // --- Computed Getters ---
-  @Property({ persist: false })
-  get roleCode(): Opt<string> {
-    return this.role;
-  }
-
-  @Property({ persist: false })
-  get roles(): Opt<string[]> {
-    return [this.role];
   }
 }

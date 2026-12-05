@@ -1,13 +1,14 @@
 import { Module } from '@nestjs/common';
-import { Entity } from '@/common/enums/entity.enum';
-import { RepositoryProvider } from '@/infra/repositories/common/repository';
+import { provideRepo } from '@/infra/crud';
 import { UserController } from './controllers/user.controller';
+import { User } from './entities/user.entity';
 import { UserService } from './services/user.service';
-import { UserRepository } from './repositories/user.repository';
+
+const userRepo = provideRepo(User);
 
 @Module({
   controllers: [UserController],
-  providers: [RepositoryProvider(Entity.USER, UserRepository), UserService],
-  exports: [UserService],
+  providers: [userRepo, UserService],
+  exports: [userRepo, UserService],
 })
 export class UsersModule {}

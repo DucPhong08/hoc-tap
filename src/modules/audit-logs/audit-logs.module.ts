@@ -1,19 +1,14 @@
 import { Global, Module } from '@nestjs/common';
 import { APP_INTERCEPTOR } from '@nestjs/core';
-import { Entity } from '@/common/enums/entity.enum';
-import { RepositoryProvider } from '@/infra/repositories/common/repository';
-import { AuditLogRepository } from './repositories/audit-log.repository';
-import { AuditLogService } from './services/audit-log.service';
-import { AuditCleanupService } from './services/audit-cleanup.service';
-import { AuditLogController } from './controllers/audit-log.controller';
-import {
-  AuditInterceptor,
-  AuditLogInterceptor,
-} from './interceptors/audit.interceptor';
-import { AuditLogQueueService } from './services/audit-log-queue.service';
 import { BullModule } from '@nestjs/bull';
 import { QueueName } from '@/common/constants/queue.constant';
+import { provideRepo } from '@/infra/crud';
+import { AuditLogController } from './controllers/audit-log.controller';
+import { AuditLog } from './entities/audit-log.entity';
+import { AuditInterceptor } from './interceptors/audit.interceptor';
 import { AuditLogProcessor } from './processors/audit-log.processor';
+import { AuditLogQueueService } from './services/audit-log-queue.service';
+import { AuditLogService } from './services/audit-log.service';
 
 const hasRedis = Boolean(process.env.REDIS_HOST);
 
@@ -21,29 +16,20 @@ const hasRedis = Boolean(process.env.REDIS_HOST);
 @Module({
   imports: [
     ...(hasRedis
-      ? [
-          BullModule.registerQueue({
-            name: QueueName.AUDIT_LOG,
-          }),
-        ]
+      ? [BullModule.registerQueue({ name: QueueName.AUDIT_LOG })]
       : []),
   ],
   controllers: [AuditLogController],
   providers: [
-    RepositoryProvider(Entity.AUDIT_LOG, AuditLogRepository),
+    provideRepo(AuditLog),
     AuditLogService,
     AuditLogQueueService,
     ...(hasRedis ? [AuditLogProcessor] : []),
-    AuditCleanupService,
     AuditInterceptor,
-    {
-      provide: APP_INTERCEPTOR,
-      useExisting: AuditInterceptor,
-    },
+    { provide: APP_INTERCEPTOR, useExisting: AuditInterceptor },
   ],
   exports: [
     AuditInterceptor,
-    AuditLogInterceptor,
     AuditLogQueueService,
     AuditLogService,
     ...(hasRedis ? [BullModule] : []),

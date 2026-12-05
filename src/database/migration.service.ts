@@ -3,7 +3,7 @@ import { MikroORM } from '@mikro-orm/core';
 import { PostgreSqlDriver } from '@mikro-orm/postgresql';
 import { bool, isProd } from '@/config/env';
 import { DB_ORMS, type DbContext } from './database.constants';
-import { DB_CONTEXT_NAMES } from './database.contexts';
+import { DB_CONTEXT_NAMES } from './database.options';
 
 @Injectable()
 export class MigrationService implements OnModuleInit {
@@ -11,18 +11,19 @@ export class MigrationService implements OnModuleInit {
 
   constructor(@Inject(DB_ORMS) private readonly orms: MikroORM[]) {}
 
-  async onModuleInit() {
+  async onModuleInit(): Promise<void> {
     await Promise.all(
-      this.orms.map((orm, index) => this.migrate(DB_CONTEXT_NAMES[index], orm)),
+      this.orms.map((orm, idx) => {
+        const name = DB_CONTEXT_NAMES[idx];
+        return name ? this.migrate(name, orm) : Promise.resolve();
+      }),
     );
   }
 
-  private async migrate(name: DbContext, orm: MikroORM) {
-    const prefix = `DB_${name.toUpperCase()}_`;
-
+  private async migrate(name: DbContext, orm: MikroORM): Promise<void> {
     if (isProd() || orm.config.get('driver') !== PostgreSqlDriver) return;
 
-    // Prototype: sync thẳng schema, KHÔNG dùng chung với migration.
+    const prefix = `DB_${name.toUpperCase()}_`;
     if (bool(`${prefix}SYNC_SCHEMA`)) {
       await orm.schema.updateSchema();
       this.logger.warn(`[${name}] đã sync schema (không qua migration)`);
@@ -30,7 +31,6 @@ export class MigrationService implements OnModuleInit {
     }
 
     if (!bool(`${prefix}AUTO_MIGRATE`)) return;
-
     const pending = await orm.migrator.getPendingMigrations();
     if (!pending.length) return;
 
