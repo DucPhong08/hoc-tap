@@ -6,12 +6,12 @@ import type { StringValue } from 'ms';
 import type { AuthConfig } from '@/config/configuration';
 import { provideRepo } from '@/infra/repositories/base.repository';
 import { UsersModule } from '../users/users.module';
-import { AuthController } from './controllers/auth.controller';
-import { SessionEntity } from './entities/session.entity';
-import { AuthService } from './services/auth.service';
-import { SessionService } from './services/session.service';
-import { JwtStrategy } from './strategies/jwt.strategy';
-import { FacebookStrategy, GoogleStrategy } from './strategies/oauth.strategy';
+import { AuthController } from './auth.controller';
+import { SessionEntity } from './session.entity';
+import { AuthService } from './auth.service';
+import { SessionService } from './session.service';
+import { JwtStrategy } from './jwt.strategy';
+import { FacebookStrategy, GoogleStrategy } from './oauth.strategy';
 
 @Module({
   imports: [

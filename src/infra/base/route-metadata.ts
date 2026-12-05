@@ -14,7 +14,7 @@ import { Authorize } from '@/common/decorators/authorize.decorator';
 import { Public } from '@/common/decorators/public.decorator';
 import { DeleteManyByIdsDto } from '@/common/dto/delete-many-by-ids.dto';
 import type { BaseEntity } from '@/common/entity/base.entity';
-import { AuditAction } from '@/modules/audit-logs/constants/audit-log.constant';
+import { AuditAction } from '@/modules/audit-logs/audit-log.constant';
 import type { ResourceDefinition, RouteName } from './base.types';
 
 const ROUTES: readonly RouteName[] = [

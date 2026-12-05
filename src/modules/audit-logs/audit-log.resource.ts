@@ -1,5 +1,5 @@
 import { defineResource } from '@/infra/base/resource';
-import { AuditLog } from './entities/audit-log.entity';
+import { AuditLog } from './audit-log.entity';
 
 export const AuditLogResource = defineResource({
   entity: AuditLog,

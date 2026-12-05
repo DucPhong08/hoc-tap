@@ -12,8 +12,8 @@ import { AppModule } from '@/app.module';
 import { AllExceptionsFilter } from '@/common/filters/all-exceptions.filter';
 import { Role } from '@/common/constants/role.constant';
 import { DB_ORMS } from '@/database/database.constants';
-import { User } from '@/modules/users/entities/user.entity';
-import { SettingKey } from '@/modules/settings/constants/setting-key.constant';
+import { User } from '@/modules/users/user.entity';
+import { SettingKey } from '@/modules/settings/setting-key.constant';
 
 interface AuthLoginData {
   accessToken: string;

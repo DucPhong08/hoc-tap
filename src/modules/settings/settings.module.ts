@@ -1,8 +1,8 @@
 import { Module } from '@nestjs/common';
 import { provideRepo } from '@/infra/repositories/base.repository';
-import { SettingController } from './controllers/setting.controller';
-import { Setting } from './entities/setting.entity';
-import { SettingService } from './services/setting.service';
+import { SettingController } from './setting.controller';
+import { Setting } from './setting.entity';
+import { SettingService } from './setting.service';
 
 @Module({
   controllers: [SettingController],
