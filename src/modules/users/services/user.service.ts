@@ -2,18 +2,18 @@ import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import * as bcrypt from 'bcrypt';
 import type { AuthConfig } from '@/config/configuration';
+import { BaseService } from '@/infra/base/base.service';
+import type { ActionContext } from '@/infra/base/base.types';
 import {
   BaseRepository,
-  CrudService,
   InjectRepo,
-  type ActionContext,
-} from '@/infra/crud';
+} from '@/infra/repositories/base.repository';
 import type { CreateUserDto } from '../dto/create-user.dto';
 import type { UpdateProfileDto, UpdateUserDto } from '../dto/update-user.dto';
 import { User } from '../entities/user.entity';
 
 @Injectable()
-export class UserService extends CrudService<
+export class UserService extends BaseService<
   User,
   CreateUserDto,
   UpdateUserDto

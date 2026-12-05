@@ -2,7 +2,7 @@ import {
   SoftDeletableEntity,
   type BaseEntity,
 } from '@/common/entity/base.entity';
-import type { ResourceDefinition } from './crud.types';
+import type { ResourceDefinition } from './base.types';
 
 export function defineResource<
   E extends BaseEntity,

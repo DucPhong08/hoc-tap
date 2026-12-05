@@ -1,10 +1,10 @@
 import { Entity, Property } from '@mikro-orm/core';
+import { Role } from '@/common/constants/role.constant';
 import { BaseEntity, SoftDeletableEntity } from '@/common/entity/base.entity';
 import { AppError } from '@/common/errors/app.error';
-import { Role } from '@/common/constants/role.constant';
 import type { IAuthUser } from '@/common/interfaces/auth-user.interface';
-import { defineResource } from './define-resource';
 import { parseQuery } from './query-parser';
+import { defineResource } from './resource';
 
 @Entity()
 class PlainTag extends BaseEntity {

@@ -1,7 +1,7 @@
 import {
-  ArgumentsHost,
+  type ArgumentsHost,
   Catch,
-  ExceptionFilter,
+  type ExceptionFilter,
   HttpException,
   HttpStatus,
   Logger,
@@ -28,6 +28,120 @@ const STATUS_CODES: Record<number, string> = {
   429: 'TOO_MANY_REQUESTS',
 };
 
+interface ResolvedError {
+  status: number;
+  code: string;
+  message: string;
+  details?: ErrorDetail[];
+}
+
+function resolveOrmError(
+  err: unknown,
+  t: (key: string) => string,
+): ResolvedError | null {
+  if (err instanceof UniqueConstraintViolationException) {
+    const driver = err as { detail?: string; constraint?: string };
+    const parsed = driver.detail?.match(/\(([^)]+)\)=/)?.[1]?.trim();
+    const field =
+      parsed && !parsed.includes(',')
+        ? parsed
+        : driver.constraint?.includes('email')
+          ? 'email'
+          : undefined;
+    const code = field === 'email' ? 'EMAIL_TAKEN' : 'UNIQUE_VIOLATION';
+    const message = t(code);
+    return {
+      status: HttpStatus.CONFLICT,
+      code,
+      message,
+      details: field ? [{ field, code, message }] : undefined,
+    };
+  }
+  if (err instanceof ForeignKeyConstraintViolationException) {
+    return {
+      status: HttpStatus.CONFLICT,
+      code: 'FOREIGN_KEY_VIOLATION',
+      message: t('FOREIGN_KEY_VIOLATION'),
+    };
+  }
+  if (err instanceof NotNullConstraintViolationException) {
+    const field = (err as { column?: string }).column;
+    const code = 'NOT_NULL_VIOLATION';
+    const message = t(code);
+    return {
+      status: HttpStatus.BAD_REQUEST,
+      code,
+      message,
+      details: field ? [{ field, code, message }] : undefined,
+    };
+  }
+  if (err instanceof NotFoundError) {
+    return {
+      status: HttpStatus.NOT_FOUND,
+      code: 'RECORD_NOT_FOUND',
+      message: t('RECORD_NOT_FOUND'),
+    };
+  }
+  return null;
+}
+
+function resolveError(err: unknown, t: (key: string) => string): ResolvedError {
+  if (err instanceof AppError) {
+    return {
+      status: err.status,
+      code: err.code,
+      message: t(err.code),
+      details: err.details?.map((d) => ({ ...d, message: t(d.message) })),
+    };
+  }
+
+  const ormErr = resolveOrmError(err, t);
+  if (ormErr) return ormErr;
+
+  if (err instanceof HttpException) {
+    const status = err.getStatus();
+    const raw = err.getResponse();
+    const rawMsg =
+      typeof raw === 'string'
+        ? raw
+        : typeof raw === 'object' && raw !== null && 'message' in raw
+          ? (raw as { message?: unknown }).message
+          : err.message;
+    if (Array.isArray(rawMsg)) {
+      return {
+        status,
+        code: STATUS_CODES[status] ?? 'VALIDATION_ERROR',
+        message: rawMsg.map((m) => t(String(m))).join(', '),
+      };
+    }
+    const key = typeof rawMsg === 'string' ? rawMsg : err.message;
+    const isCode = /^[A-Z0-9_]+$|^error-[a-z0-9-]+$/.test(key);
+    return {
+      status,
+      code: isCode ? key : (STATUS_CODES[status] ?? 'HTTP_ERROR'),
+      message: isCode ? t(key) : key,
+    };
+  }
+  if (
+    err instanceof Error &&
+    'status' in err &&
+    typeof err.status === 'number'
+  ) {
+    const s = err.status;
+    const status = s >= 400 && s < 600 ? s : HttpStatus.INTERNAL_SERVER_ERROR;
+    return {
+      status,
+      code: STATUS_CODES[status] ?? 'HTTP_ERROR',
+      message: status < 500 ? err.message : t('INTERNAL_ERROR'),
+    };
+  }
+  return {
+    status: HttpStatus.INTERNAL_SERVER_ERROR,
+    code: 'INTERNAL_ERROR',
+    message: t('INTERNAL_ERROR'),
+  };
+}
+
 @Catch()
 export class AllExceptionsFilter implements ExceptionFilter {
   private readonly logger = new Logger(AllExceptionsFilter.name);
@@ -45,77 +159,9 @@ export class AllExceptionsFilter implements ExceptionFilter {
       return out !== fullKey ? out : key;
     };
 
-    let status: number = HttpStatus.INTERNAL_SERVER_ERROR;
-    let code = 'INTERNAL_ERROR';
-    let message = t('INTERNAL_ERROR');
-    let details: ErrorDetail[] | undefined;
-
-    if (err instanceof AppError) {
-      status = err.status;
-      code = err.code;
-      message = t(err.code);
-      details = err.details?.map((item) => ({
-        ...item,
-        message: t(item.message),
-      }));
-    } else if (err instanceof UniqueConstraintViolationException) {
-      const driver = err as { detail?: string; constraint?: string };
-      const parsed = driver.detail?.match(/\(([^)]+)\)=/)?.[1]?.trim();
-      const field =
-        parsed && !parsed.includes(',')
-          ? parsed
-          : driver.constraint?.includes('email')
-            ? 'email'
-            : undefined;
-      status = HttpStatus.CONFLICT;
-      code = field === 'email' ? 'EMAIL_TAKEN' : 'UNIQUE_VIOLATION';
-      message = t(code);
-      if (field) details = [{ field, code, message }];
-    } else if (err instanceof ForeignKeyConstraintViolationException) {
-      status = HttpStatus.CONFLICT;
-      code = 'FOREIGN_KEY_VIOLATION';
-      message = t(code);
-    } else if (err instanceof NotNullConstraintViolationException) {
-      const field = (err as { column?: string }).column;
-      status = HttpStatus.BAD_REQUEST;
-      code = 'NOT_NULL_VIOLATION';
-      message = t(code);
-      if (field) details = [{ field, code, message }];
-    } else if (err instanceof NotFoundError) {
-      status = HttpStatus.NOT_FOUND;
-      code = 'RECORD_NOT_FOUND';
-      message = t(code);
-    } else if (err instanceof HttpException) {
-      status = err.getStatus();
-      const raw = err.getResponse();
-      const rawMsg =
-        typeof raw === 'string'
-          ? raw
-          : typeof raw === 'object' && raw !== null && 'message' in raw
-            ? (raw as { message?: unknown }).message
-            : err.message;
-
-      if (Array.isArray(rawMsg)) {
-        code = STATUS_CODES[status] ?? 'VALIDATION_ERROR';
-        message = rawMsg.map((m) => t(String(m))).join(', ');
-      } else {
-        const key = typeof rawMsg === 'string' ? rawMsg : err.message;
-        const isCode = /^[A-Z0-9_]+$|^error-[a-z0-9-]+$/.test(key);
-        code = isCode ? key : (STATUS_CODES[status] ?? 'HTTP_ERROR');
-        message = isCode ? t(key) : key;
-      }
-    } else if (
-      err instanceof Error &&
-      'status' in err &&
-      typeof err.status === 'number'
-    ) {
-      const s = err.status;
-      status = s >= 400 && s < 600 ? s : HttpStatus.INTERNAL_SERVER_ERROR;
-      code = STATUS_CODES[status] ?? 'HTTP_ERROR';
-      message = status < 500 ? err.message : t('INTERNAL_ERROR');
-    }
-
+    const { status, code, message, details } = resolveError(err, t);
     const line = `[${req?.method ?? 'UNKNOWN'}] ${req?.url ?? ''} [${status}] ${code}: ${message}`;
+
     if (status >= 500) {
       this.logger.error(line, err instanceof Error ? err.stack : undefined);
     } else {

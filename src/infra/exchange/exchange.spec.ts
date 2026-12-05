@@ -1,12 +1,10 @@
-import * as exceljs from 'exceljs';
 import { Entity, Property } from '@mikro-orm/core';
+import * as exceljs from 'exceljs';
 import { BaseEntity } from '@/common/entity/base.entity';
-import {
-  buildImportTemplate,
-  escapeFormula,
-  resolveColumns,
-} from './data-exchange';
-import { defineResource } from './define-resource';
+import { escapeFormula, resolveColumns } from '@/infra/excel/workbook';
+import { buildImportTemplate } from './exchange.service';
+import { defineExchangeResource } from './exchange.types';
+import { reconcileConflicts, validateAndDedupeRows } from './row-validator';
 
 @Entity()
 class SampleMember extends BaseEntity {
@@ -29,7 +27,7 @@ class SampleMember extends BaseEntity {
   createdAtDate!: Date;
 }
 
-const SampleMemberResource = defineResource({
+const SampleMemberResource = defineExchangeResource({
   entity: SampleMember,
   path: 'sample-members',
   columns: {
@@ -71,10 +69,10 @@ const SampleMemberResource = defineResource({
   },
 });
 
-describe('Phase 5 — data-exchange Pure Unit Specs', () => {
+describe('Phase 5 — Excel & Exchange Pure Unit Specs', () => {
   it('resolveColumns dùng chung 1 hàm cho cả import và export: ẩn sensitive khi export, ẩn example của sensitive khi import', () => {
-    const importCols = resolveColumns(SampleMemberResource, 'import');
-    const exportCols = resolveColumns(SampleMemberResource, 'export');
+    const importCols = resolveColumns(SampleMemberResource.columns, 'import');
+    const exportCols = resolveColumns(SampleMemberResource.columns, 'export');
 
     expect(importCols.map((c) => c.field)).toEqual([
       'email',
@@ -87,7 +85,6 @@ describe('Phase 5 — data-exchange Pure Unit Specs', () => {
       importCols.find((c) => c.field === 'password')?.example,
     ).toBeUndefined();
 
-    // Export tự động loại bỏ cột sensitive (password) và giữ cột import: false (createdAtDate)
     expect(exportCols.map((c) => c.field)).toEqual([
       'email',
       'fullName',
@@ -107,7 +104,7 @@ describe('Phase 5 — data-exchange Pure Unit Specs', () => {
     expect(escapeFormula(42)).toBe(42);
   });
 
-  it('buildImportTemplate tạo đủ sheet Dữ liệu + Hướng dẫn + _Enums ẩn và gắn DataValidation theo dải ô (không lặp 10.000 dòng)', async () => {
+  it('buildImportTemplate tạo đủ sheet Dữ liệu + Hướng dẫn + _Enums ẩn và gắn DataValidation theo dải ô', async () => {
     const buf = await buildImportTemplate(SampleMemberResource);
     const wb = new exceljs.Workbook();
     await wb.xlsx.load(buf as unknown as Parameters<typeof wb.xlsx.load>[0]);
@@ -131,7 +128,6 @@ describe('Phase 5 — data-exchange Pure Unit Specs', () => {
       'Mật khẩu *',
     ]);
 
-    // Dòng mẫu hiển thị nhãn tiếng Việt cho enum ('Nhân viên') và KHÔNG leak example của cột sensitive
     expect(dataSheet?.getRow(2).getCell(3).value).toBe('Nhân viên');
     expect(dataSheet?.getRow(2).getCell(5).value).toBeNull();
 
@@ -146,6 +142,54 @@ describe('Phase 5 — data-exchange Pure Unit Specs', () => {
     expect(dataSheet?.getCell('D5001').dataValidation).toMatchObject({
       type: 'list',
       formulae: ["'_Enums'!$B$1:$B$2"],
+    });
+  });
+
+  it('validateAndDedupeRows + reconcileConflicts hoạt động thuần bộ nhớ với Discriminated Union', () => {
+    const cols = resolveColumns(SampleMemberResource.columns, 'import');
+    const keyCols = cols.filter((c) => c.key);
+    const rows = validateAndDedupeRows(
+      [
+        {
+          rowNumber: 2,
+          raw: {
+            email: '  A@Example.com ',
+            fullName: 'An',
+            role: 'Quản trị',
+            isActive: 'Có',
+            password: 'Secret123!',
+          },
+        },
+        {
+          rowNumber: 3,
+          raw: {
+            email: 'a@example.com',
+            fullName: 'An Dup',
+            password: 'Secret123!',
+          },
+        },
+      ],
+      cols,
+      keyCols,
+    );
+
+    expect(rows.map((r) => r.status)).toEqual(['VALID', 'DUPLICATE_IN_FILE']);
+
+    const existing = new Map<string, SampleMember>();
+    const sampleExisting = new SampleMember();
+    sampleExisting.id = 'existing-id-1';
+    sampleExisting.email = 'a@example.com';
+    existing.set('a@example.com', sampleExisting);
+
+    const reconciled = reconcileConflicts(
+      rows,
+      existing,
+      keyCols[0]!,
+      'upsert',
+    );
+    expect(reconciled[0]).toMatchObject({
+      status: 'EXISTS_WILL_UPDATE',
+      existingId: 'existing-id-1',
     });
   });
 });

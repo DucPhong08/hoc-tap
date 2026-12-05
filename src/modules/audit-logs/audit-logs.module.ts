@@ -2,7 +2,7 @@ import { Global, Module } from '@nestjs/common';
 import { APP_INTERCEPTOR } from '@nestjs/core';
 import { BullModule } from '@nestjs/bull';
 import { QueueName } from '@/common/constants/queue.constant';
-import { provideRepo } from '@/infra/crud';
+import { provideRepo } from '@/infra/repositories/base.repository';
 import { AuditLogController } from './controllers/audit-log.controller';
 import { AuditLog } from './entities/audit-log.entity';
 import { AuditInterceptor } from './interceptors/audit.interceptor';

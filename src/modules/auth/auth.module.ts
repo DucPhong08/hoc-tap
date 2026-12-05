@@ -4,7 +4,7 @@ import { JwtModule } from '@nestjs/jwt';
 import { PassportModule } from '@nestjs/passport';
 import type { StringValue } from 'ms';
 import type { AuthConfig } from '@/config/configuration';
-import { provideRepo } from '@/infra/crud';
+import { provideRepo } from '@/infra/repositories/base.repository';
 import { UsersModule } from '../users/users.module';
 import { AuthController } from './controllers/auth.controller';
 import { SessionEntity } from './entities/session.entity';
@@ -39,7 +39,9 @@ import { FacebookStrategy, GoogleStrategy } from './strategies/oauth.strategy';
   ],
   controllers: [AuthController],
   providers: [
-    provideRepo(SessionEntity),
+    provideRepo(SessionEntity, {
+      populate: { getById: ['user'], getOne: ['user'] },
+    }),
     SessionService,
     AuthService,
     JwtStrategy,

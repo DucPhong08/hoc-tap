@@ -6,8 +6,11 @@ import ms, { type StringValue } from 'ms';
 import { AppError } from '@/common/errors/app.error';
 import type { IAuthUser } from '@/common/interfaces/auth-user.interface';
 import type { AuthConfig } from '@/config/configuration';
-import { BaseRepository, InjectRepo } from '@/infra/crud';
-import { User } from '@/modules/users/entities/user.entity';
+import {
+  BaseRepository,
+  InjectRepo,
+} from '@/infra/repositories/base.repository';
+import type { User } from '@/modules/users/entities/user.entity';
 import type { JwtPayload, RequestMeta, TokenPair } from '../auth.types';
 import { SessionEntity } from '../entities/session.entity';
 
@@ -86,7 +89,7 @@ export class SessionService {
   }
 
   async validate(sessionId: string): Promise<SessionEntity | null> {
-    const session = await this.repo.findById(sessionId, { populate: ['user'] });
+    const session = await this.repo.findById(sessionId);
     if (
       !session ||
       session.isRevoked ||
@@ -128,10 +131,7 @@ export class SessionService {
     }
 
     const tokenHash = this.hashToken(rawRefreshToken);
-    const session = await this.repo.findOne(
-      { refreshTokenHash: tokenHash },
-      { populate: ['user'] },
-    );
+    const session = await this.repo.findOne({ refreshTokenHash: tokenHash });
 
     if (!session || session.isRevoked) {
       throw AppError.unauthorized('error-invalid-refresh-token');

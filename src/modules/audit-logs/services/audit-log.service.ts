@@ -1,19 +1,19 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { Cron, CronExpression } from '@nestjs/schedule';
 import { AppError } from '@/common/errors/app.error';
+import { BaseService } from '@/infra/base/base.service';
+import type { BulkResult } from '@/infra/base/base.types';
 import {
   BaseRepository,
-  CrudService,
   InjectRepo,
-  type BulkResult,
-} from '@/infra/crud';
+} from '@/infra/repositories/base.repository';
 import type { LogActionData } from '../constants/audit-log.constant';
 import { AuditLog } from '../entities/audit-log.entity';
 
 const DEFAULT_RETENTION_DAYS = 90;
 
 @Injectable()
-export class AuditLogService extends CrudService<AuditLog> {
+export class AuditLogService extends BaseService<AuditLog> {
   private readonly logger = new Logger(AuditLogService.name);
 
   constructor(@InjectRepo(AuditLog) repo: BaseRepository<AuditLog>) {

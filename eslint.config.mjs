@@ -90,9 +90,12 @@ export default defineConfig(
 
   {
     files: [
+      'src/infra/repositories/**/*.ts',
       'src/infra/base/**/*.ts',
-      'src/infra/crud/**/*.ts',
       'src/infra/excel/**/*.ts',
+      'src/infra/exchange/exchange.types.ts',
+      'src/infra/exchange/exchange.service.ts',
+      'src/infra/exchange/row-validator.ts',
     ],
     rules: {
       'no-restricted-imports': [

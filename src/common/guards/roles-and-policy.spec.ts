@@ -7,7 +7,8 @@ import { Authorize } from '@/common/decorators/authorize.decorator';
 import { Public } from '@/common/decorators/public.decorator';
 import { BaseEntity } from '@/common/entity/base.entity';
 import type { IAuthUser } from '@/common/interfaces/auth-user.interface';
-import { CrudController, defineResource } from '@/infra/crud';
+import { BaseController } from '@/infra/base/base.controller';
+import { defineResource } from '@/infra/base/resource';
 import { RolesGuard } from './roles.guard';
 import { RoutePolicyScanner } from './route-policy.scanner';
 
@@ -37,7 +38,7 @@ function mockHttpContext(
   } as unknown as ExecutionContext;
 }
 
-describe('Phase 2 & 4 — RolesGuard, RoutePolicyScanner & CrudController Policy', () => {
+describe('Phase 2 & 4 — RolesGuard, RoutePolicyScanner & BaseController Policy', () => {
   const normalUser: IAuthUser = {
     id: 'u-1',
     email: 'user@example.com',
@@ -159,9 +160,9 @@ describe('Phase 2 & 4 — RolesGuard, RoutePolicyScanner & CrudController Policy
       );
     });
 
-    it('từ chối khởi động app nếu subclass của CrudController thêm custom route quên gắn policy (sửa triệt để E3a)', async () => {
+    it('từ chối khởi động app nếu subclass của BaseController thêm custom route quên gắn policy (sửa triệt để E3a)', async () => {
       @Controller('bad-subclass')
-      class BadSubclassController extends CrudController(DummyResource) {
+      class BadSubclassController extends BaseController(DummyResource) {
         constructor() {
           super(undefined as never);
         }
@@ -184,9 +185,9 @@ describe('Phase 2 & 4 — RolesGuard, RoutePolicyScanner & CrudController Policy
       );
     });
 
-    it('khởi động thành công khi mọi route (CrudController + custom) đều gắn policy tường minh; bỏ qua hàm helper thường', async () => {
+    it('khởi động thành công khi mọi route (BaseController + custom) đều gắn policy tường minh; bỏ qua hàm helper thường', async () => {
       @Controller('good-subclass')
-      class GoodSubclassController extends CrudController(DummyResource) {
+      class GoodSubclassController extends BaseController(DummyResource) {
         constructor() {
           super(undefined as never);
         }

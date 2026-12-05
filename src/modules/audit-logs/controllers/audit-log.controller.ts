@@ -8,12 +8,12 @@ import {
 import { ApiQuery } from '@nestjs/swagger';
 import { Authorize } from '@/common/decorators/authorize.decorator';
 import { Role } from '@/common/constants/role.constant';
-import { CrudController } from '@/infra/crud';
+import { BaseController } from '@/infra/base/base.controller';
 import { AuditLogResource } from '../audit-log.resource';
 import { AuditLogService } from '../services/audit-log.service';
 
 @Controller(AuditLogResource.path)
-export class AuditLogController extends CrudController(AuditLogResource) {
+export class AuditLogController extends BaseController(AuditLogResource) {
   constructor(private readonly auditLogService: AuditLogService) {
     super(auditLogService);
   }

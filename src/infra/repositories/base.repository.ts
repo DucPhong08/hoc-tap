@@ -30,7 +30,7 @@ import {
   DEFAULT_PAGE,
   EXPORT_STREAM_BATCH_SIZE,
   IMPORT_CHUNK_SIZE,
-} from './crud.constants';
+} from '@/infra/base/base.constants';
 import type {
   ActionContext,
   BulkResult,
@@ -38,10 +38,10 @@ import type {
   QueryOptions,
   ReadMethod,
   RepositoryConfig,
-} from './crud.types';
+} from '@/infra/base/base.types';
 
 export const getRepoToken = (entity: EntityClass<AnyEntity>): string =>
-  `BaseRepository:${entity.name}`;
+  `BASE_REPO:${entity.name}`;
 
 export const InjectRepo = (
   entity: EntityClass<AnyEntity>,
@@ -57,7 +57,7 @@ export const provideRepo = <E extends BaseEntity>(
 });
 
 export class BaseRepository<E extends BaseEntity> {
-  public readonly supportsSoftDelete: boolean;
+  readonly supportsSoftDelete: boolean;
 
   constructor(
     protected readonly rootEm: EntityManager,

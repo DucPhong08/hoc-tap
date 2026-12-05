@@ -1,9 +1,10 @@
 import * as bcrypt from 'bcrypt';
 import { Role } from '@/common/constants/role.constant';
 import { num } from '@/config/env';
-import { defineResource } from '@/infra/crud';
+import { defineExchangeResource } from '@/infra/exchange/exchange.types';
 import { CreateUserDto } from './dto/create-user.dto';
 import { UpdateUserDto } from './dto/update-user.dto';
+import { UserConditionDto } from './dto/user-condition.dto';
 import { User } from './entities/user.entity';
 
 async function hashImportedUsers(
@@ -24,12 +25,13 @@ async function hashImportedUsers(
   return out;
 }
 
-export const UserResource = defineResource({
+export const UserResource = defineExchangeResource({
   entity: User,
   path: 'users',
   dto: {
     create: CreateUserDto,
     update: UpdateUserDto,
+    condition: UserConditionDto,
   },
   routes: {
     except: ['getOne', 'updateOne', 'deleteOne'],

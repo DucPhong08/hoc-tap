@@ -9,7 +9,8 @@ import { Authorize } from '@/common/decorators/authorize.decorator';
 import { RoutePolicyScanner } from '@/common/guards/route-policy.scanner';
 import { Role } from '@/common/constants/role.constant';
 import { DB_ORMS } from '@/database/database.constants';
-import { CrudController, defineResource } from '@/infra/crud';
+import { BaseController } from '@/infra/base/base.controller';
+import { defineResource } from '@/infra/base/resource';
 import { AuditLog } from '@/modules/audit-logs/entities/audit-log.entity';
 import { SettingKey } from '@/modules/settings/enums/setting-key.enum';
 import { CreateUserDto } from '@/modules/users/dto/create-user.dto';
@@ -83,7 +84,7 @@ const ProbeMixedResource = defineResource({
 });
 
 @Controller(ProbeMixedResource.path)
-class ProbeMixedRoleController extends CrudController(ProbeMixedResource) {
+class ProbeMixedRoleController extends BaseController(ProbeMixedResource) {
   constructor(userService: UserService) {
     super(userService);
   }
@@ -843,7 +844,7 @@ describe('Phase 4 — Full System E2E, Role Matrix, Regression Proofs & Query Me
   describe('Security Regression Proofs — E1, E3, E5, E18 & Query Allowlist', () => {
     it('[VERIFIED D1 — Sửa E3a] Subclass quên gắn @Authorize trên custom route bị RoutePolicyScanner chặn boot ngay', async () => {
       @Controller('unannotated-e3a-probe')
-      class UnannotatedSubclassController extends CrudController(
+      class UnannotatedSubclassController extends BaseController(
         ProbeMixedResource,
       ) {
         constructor() {

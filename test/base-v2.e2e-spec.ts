@@ -15,15 +15,15 @@ import { DB_CONTEXTS, DB_ORMS } from '@/database/database.constants';
 import { ENTITY_REGISTRY } from '@/database/entity-registry';
 import { User } from '@/modules/users/entities/user.entity';
 import { AuditLog } from '@/modules/audit-logs/entities/audit-log.entity';
+import { BaseController } from '@/infra/base/base.controller';
+import { BaseService } from '@/infra/base/base.service';
+import type { PageResult } from '@/infra/base/base.types';
+import { defineResource } from '@/infra/base/resource';
 import {
   BaseRepository,
-  CrudController,
-  CrudService,
   InjectRepo,
-  defineResource,
   provideRepo,
-  type PageResult,
-} from '@/infra/crud';
+} from '@/infra/repositories/base.repository';
 
 // 1. Entity KHÔNG bật xoá mềm (kế thừa BaseEntity -> KHÔNG có cột deleted_at)
 @Entity({ tableName: 'p3_hard_tags' })
@@ -69,7 +69,7 @@ const HardTagResource = defineResource({
 });
 
 @Injectable()
-class HardTagService extends CrudService<
+class HardTagService extends BaseService<
   HardTag,
   CreateHardTagDto,
   UpdateHardTagDto
@@ -92,7 +92,7 @@ class HardTagService extends CrudService<
 }
 
 @Controller(HardTagResource.path)
-class HardTagController extends CrudController(HardTagResource) {
+class HardTagController extends BaseController(HardTagResource) {
   constructor(private readonly tagService: HardTagService) {
     super(tagService);
   }
@@ -169,7 +169,7 @@ const SoftAccountResource = defineResource({
 });
 
 @Injectable()
-class SoftAccountService extends CrudService<
+class SoftAccountService extends BaseService<
   SoftAccount,
   CreateSoftAccountDto,
   UpdateSoftAccountDto
@@ -180,7 +180,7 @@ class SoftAccountService extends CrudService<
 }
 
 @Controller(SoftAccountResource.path)
-class SoftAccountController extends CrudController(SoftAccountResource) {
+class SoftAccountController extends BaseController(SoftAccountResource) {
   constructor(service: SoftAccountService) {
     super(service);
   }

@@ -1,6 +1,6 @@
 import type { FilterQuery } from '@mikro-orm/core';
-import type { BaseEntity } from '@/common/entity/base.entity';
 import { Role } from '@/common/constants/role.constant';
+import type { BaseEntity } from '@/common/entity/base.entity';
 import { AppError } from '@/common/errors/app.error';
 import type { IAuthUser } from '@/common/interfaces/auth-user.interface';
 import {
@@ -10,8 +10,8 @@ import {
   DEFAULT_PAGE,
   DEFAULT_SORT_FIELD,
   DEFAULT_SORT_ORDER,
-} from './crud.constants';
-import type { ResourceDefinition, SortOrder } from './crud.types';
+} from './base.constants';
+import type { ParsedQuery, ResourceDefinition, SortOrder } from './base.types';
 
 export const FILTER_OPS = [
   'eq',
@@ -33,15 +33,6 @@ export type FilterOp = (typeof FILTER_OPS)[number];
 const OP_SET = new Set<string>(FILTER_OPS);
 const UNSAFE_KEYS = new Set(['__proto__', 'prototype', 'constructor']);
 const BRACKET_RE = /^filter\[([^\]]+)\](?:\[([^\]]+)\])?$/;
-
-export interface ParsedQuery<E extends BaseEntity> {
-  where: FilterQuery<E>;
-  sort: Record<string, SortOrder>;
-  page: number;
-  limit: number;
-  withTotal: boolean;
-  withDeleted: boolean;
-}
 
 export function escapeLike(raw: string): string {
   return raw.replace(/[\\%_]/g, (ch) => `\\${ch}`);
@@ -213,6 +204,90 @@ function parseSort<
   return sort;
 }
 
+function parseNestedFilter(
+  nested: Record<string, unknown>,
+  pushClause: (field: string, op: string, val: unknown) => void,
+): void {
+  for (const [field, rawVal] of Object.entries(nested)) {
+    if (rawVal === undefined) continue;
+    checkToken(field, field);
+    if (
+      rawVal === null ||
+      typeof rawVal !== 'object' ||
+      Array.isArray(rawVal)
+    ) {
+      pushClause(field, 'eq', rawVal);
+      continue;
+    }
+    for (const [op, opVal] of Object.entries(
+      rawVal as Record<string, unknown>,
+    )) {
+      if (opVal !== undefined) pushClause(field, op, opVal);
+    }
+  }
+}
+
+function parseFilterClauses(
+  query: Record<string, unknown>,
+  filterable: ReadonlySet<string>,
+  searchable: readonly string[],
+): Record<string, unknown>[] {
+  const clauses: Record<string, unknown>[] = [];
+
+  const pushClause = (field: string, opRaw: string, val: unknown): void => {
+    checkToken(field, field);
+    checkToken(opRaw, field);
+    if (!OP_SET.has(opRaw)) {
+      throw AppError.badRequest('QUERY_OPERATOR_NOT_ALLOWED', [
+        {
+          field,
+          code: 'QUERY_OPERATOR_NOT_ALLOWED',
+          message: 'QUERY_OPERATOR_NOT_ALLOWED',
+        },
+      ]);
+    }
+    if (!filterable.has(field)) {
+      throw AppError.badRequest('QUERY_FIELD_NOT_ALLOWED', [
+        {
+          field,
+          code: 'QUERY_FIELD_NOT_ALLOWED',
+          message: 'QUERY_FIELD_NOT_ALLOWED',
+        },
+      ]);
+    }
+    clauses.push(buildClause(field, opRaw as FilterOp, val));
+  };
+
+  for (const [key, val] of Object.entries(query)) {
+    if (val === undefined) continue;
+    const match = BRACKET_RE.exec(key);
+    if (match) pushClause(match[1] ?? '', match[2] ?? 'eq', val);
+  }
+
+  const nested = query.filter;
+  if (nested && typeof nested === 'object' && !Array.isArray(nested)) {
+    parseNestedFilter(nested as Record<string, unknown>, pushClause);
+  }
+
+  if (typeof query.q === 'string' && query.q.trim()) {
+    if (!searchable.length) {
+      throw AppError.badRequest('QUERY_SEARCH_NOT_ALLOWED', [
+        {
+          field: 'q',
+          code: 'QUERY_SEARCH_NOT_ALLOWED',
+          message: 'QUERY_SEARCH_NOT_ALLOWED',
+        },
+      ]);
+    }
+    const pattern = `%${escapeLike(query.q.trim())}%`;
+    clauses.push({
+      $or: searchable.map((f) => ({ [f]: { $ilike: pattern } })),
+    });
+  }
+
+  return clauses;
+}
+
 export function parseQuery<
   E extends BaseEntity,
   C extends object,
@@ -253,78 +328,11 @@ export function parseQuery<
     restoreRoles.includes(user.role),
   );
 
-  const filterable = new Set<string>(cfg?.filterable ?? []);
-  const clauses: Record<string, unknown>[] = [];
-
-  const pushClause = (field: string, opRaw: string, val: unknown): void => {
-    checkToken(field, field);
-    checkToken(opRaw, field);
-    if (!OP_SET.has(opRaw)) {
-      throw AppError.badRequest('QUERY_OPERATOR_NOT_ALLOWED', [
-        {
-          field,
-          code: 'QUERY_OPERATOR_NOT_ALLOWED',
-          message: 'QUERY_OPERATOR_NOT_ALLOWED',
-        },
-      ]);
-    }
-    if (!filterable.has(field)) {
-      throw AppError.badRequest('QUERY_FIELD_NOT_ALLOWED', [
-        {
-          field,
-          code: 'QUERY_FIELD_NOT_ALLOWED',
-          message: 'QUERY_FIELD_NOT_ALLOWED',
-        },
-      ]);
-    }
-    clauses.push(buildClause(field, opRaw as FilterOp, val));
-  };
-
-  for (const [key, val] of Object.entries(query)) {
-    if (val === undefined) continue;
-    const match = BRACKET_RE.exec(key);
-    if (match) pushClause(match[1] ?? '', match[2] ?? 'eq', val);
-  }
-
-  const nested = query.filter;
-  if (nested && typeof nested === 'object' && !Array.isArray(nested)) {
-    for (const [field, rawVal] of Object.entries(
-      nested as Record<string, unknown>,
-    )) {
-      if (rawVal === undefined) continue;
-      checkToken(field, field);
-      if (
-        rawVal === null ||
-        typeof rawVal !== 'object' ||
-        Array.isArray(rawVal)
-      ) {
-        pushClause(field, 'eq', rawVal);
-        continue;
-      }
-      for (const [op, opVal] of Object.entries(
-        rawVal as Record<string, unknown>,
-      )) {
-        if (opVal !== undefined) pushClause(field, op, opVal);
-      }
-    }
-  }
-
-  if (typeof query.q === 'string' && query.q.trim()) {
-    const searchable = cfg?.searchable ?? [];
-    if (!searchable.length) {
-      throw AppError.badRequest('QUERY_SEARCH_NOT_ALLOWED', [
-        {
-          field: 'q',
-          code: 'QUERY_SEARCH_NOT_ALLOWED',
-          message: 'QUERY_SEARCH_NOT_ALLOWED',
-        },
-      ]);
-    }
-    const pattern = `%${escapeLike(query.q.trim())}%`;
-    clauses.push({
-      $or: searchable.map((f) => ({ [f]: { $ilike: pattern } })),
-    });
-  }
+  const clauses = parseFilterClauses(
+    query,
+    new Set<string>(cfg?.filterable ?? []),
+    cfg?.searchable ?? [],
+  );
 
   const where = (
     clauses.length === 0

@@ -20,16 +20,18 @@ import { SoftDeletableEntity } from '@/common/entity/base.entity';
 import { Role } from '@/common/constants/role.constant';
 import { DB_CONTEXTS, DB_ORMS } from '@/database/database.constants';
 import { ENTITY_REGISTRY } from '@/database/entity-registry';
+import { BaseService } from '@/infra/base/base.service';
+import { ExchangeController } from '@/infra/exchange/exchange.controller';
 import {
-  BaseRepository,
-  CrudController,
-  CrudService,
-  InjectRepo,
-  defineResource,
-  provideRepo,
+  defineExchangeResource,
   type ImportCommitResult,
   type ImportValidationResult,
-} from '@/infra/crud';
+} from '@/infra/exchange/exchange.types';
+import {
+  BaseRepository,
+  InjectRepo,
+  provideRepo,
+} from '@/infra/repositories/base.repository';
 import { User } from '@/modules/users/entities/user.entity';
 
 @Entity({ tableName: 'p5_staff_records' })
@@ -87,7 +89,7 @@ class CreateStaffDto {
 
 let simulateMidCommitCrash = false;
 
-const StaffResource = defineResource({
+const StaffResource = defineExchangeResource({
   entity: StaffRecord,
   path: 'p5-staff',
   dto: { create: CreateStaffDto, update: CreateStaffDto },
@@ -166,7 +168,7 @@ const StaffResource = defineResource({
 });
 
 @Injectable()
-class StaffService extends CrudService<
+class StaffService extends BaseService<
   StaffRecord,
   CreateStaffDto,
   CreateStaffDto
@@ -177,7 +179,7 @@ class StaffService extends CrudService<
 }
 
 @Controller(StaffResource.path)
-class StaffController extends CrudController(StaffResource) {
+class StaffController extends ExchangeController(StaffResource) {
   constructor(service: StaffService) {
     super(service);
   }

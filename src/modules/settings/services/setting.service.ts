@@ -2,7 +2,10 @@ import { Injectable, Logger } from '@nestjs/common';
 import { plainToInstance } from 'class-transformer';
 import { validate } from 'class-validator';
 import { AppError } from '@/common/errors/app.error';
-import { BaseRepository, InjectRepo } from '@/infra/crud';
+import {
+  BaseRepository,
+  InjectRepo,
+} from '@/infra/repositories/base.repository';
 import {
   MAP_SETTING_ENTITY,
   type SettingValue,
