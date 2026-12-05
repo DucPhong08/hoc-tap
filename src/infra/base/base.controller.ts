@@ -79,18 +79,19 @@ export function BaseController<
   E extends BaseEntity,
   C extends object = Partial<E>,
   U extends object = Partial<E>,
-  Q extends object = RawQuery,
+  CD extends object = Partial<E>,
 >(
-  resource: ResourceDefinition<E, C, U, Q>,
+  resource: ResourceDefinition<E, C, U, CD>,
 ): Type<{ readonly service: BaseService<E, C, U> }> {
   const CreateDto = (resource.dto?.create ?? EmptyDto) as Type<C>;
   const UpdateDto = (resource.dto?.update ?? EmptyDto) as Type<U>;
-  const ConditionDto = resource.dto?.condition;
+  const ConditionDto = (resource.dto?.condition ?? EmptyDto) as Type<CD>;
+  const hasConditionDto = Boolean(resource.dto?.condition);
   const BulkUpdateDto = createBulkUpdateDto(UpdateDto, resource.entity.name);
   const q = (raw: RawQuery, u?: IAuthUser) => parseQuery(raw, resource, u);
 
   @ApiTags(resource.path)
-  @ApiExtraModels(resource.entity, ...(ConditionDto ? [ConditionDto] : []))
+  @ApiExtraModels(resource.entity, ...(hasConditionDto ? [ConditionDto] : []))
   class BaseControllerHost {
     constructor(public readonly service: BaseService<E, C, U>) {}
 
@@ -153,7 +154,7 @@ export function BaseController<
     CreateDto,
     UpdateDto,
     BulkUpdateDto,
-    ConditionDto,
+    ConditionDto: hasConditionDto ? ConditionDto : undefined,
   });
   return BaseControllerHost;
 }

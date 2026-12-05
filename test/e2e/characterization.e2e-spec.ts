@@ -11,12 +11,12 @@ import { Role } from '@/common/constants/role.constant';
 import { DB_ORMS } from '@/database/database.constants';
 import { BaseController } from '@/infra/base/base.controller';
 import { defineResource } from '@/infra/base/resource';
-import { AuditLog } from '@/modules/audit-logs/audit-log.entity';
-import { SettingKey } from '@/modules/settings/setting-key.constant';
-import { CreateUserDto } from '@/modules/users/create-user.dto';
-import { UpdateUserDto } from '@/modules/users/update-user.dto';
-import { User } from '@/modules/users/user.entity';
-import { UserService } from '@/modules/users/user.service';
+import { AuditLog } from '@/modules/audit-logs/entities/audit-log.entity';
+import { SettingKey } from '@/modules/settings/constants/setting-key.constant';
+import { CreateUserDto } from '@/modules/users/dto/create-user.dto';
+import { UpdateUserDto } from '@/modules/users/dto/update-user.dto';
+import { User } from '@/modules/users/entities/user.entity';
+import { UserService } from '@/modules/users/services/user.service';
 import { UsersModule } from '@/modules/users/users.module';
 
 interface ApiEnvelope<T = unknown> {

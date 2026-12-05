@@ -2,9 +2,9 @@ import { Injectable } from '@nestjs/common';
 import * as bcrypt from 'bcrypt';
 import { Role } from '@/common/constants/role.constant';
 import { AppError } from '@/common/errors/app.error';
-import { AuditLogQueueService } from '@/modules/audit-logs/audit-log-queue.service';
-import { User } from '@/modules/users/user.entity';
-import { UserService } from '@/modules/users/user.service';
+import { AuditLogQueueService } from '@/modules/audit-logs/services/audit-log-queue.service';
+import { User } from '@/modules/users/entities/user.entity';
+import { UserService } from '@/modules/users/services/user.service';
 import {
   AuthProvider,
   type AuthResult,
@@ -12,9 +12,9 @@ import {
   type OAuthProfile,
   type RequestMeta,
   type TokenPair,
-} from './auth.types';
-import type { LoginDto } from './login.dto';
-import type { RegisterDto } from './register.dto';
+} from '../auth.types';
+import type { LoginDto } from '../dto/login.dto';
+import type { RegisterDto } from '../dto/register.dto';
 import { SessionService } from './session.service';
 
 const MAX_LOGIN_ATTEMPTS = 5;

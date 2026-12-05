@@ -1,4 +1,4 @@
-import type { AuditLog } from './audit-log.entity';
+import type { AuditLog } from '../entities/audit-log.entity';
 
 export const AUDIT_LOG_KEY = 'audit-log';
 export const AUDIT_LOG_METADATA = '__audit_log_metadata__';

@@ -1,12 +1,9 @@
 const { MikroORM } = require('@mikro-orm/core');
 const bcrypt = require('bcrypt');
 const { DB_CONTEXTS } = require('../../dist/database/database.constants');
-const { context } = require('../../dist/database/database.contexts');
-const { databaseOptions } = require('../../dist/database/env/database.options');
+const { databaseOptions } = require('../../dist/database/database.options');
 const { Role } = require('../../dist/common/constants/role.constant');
-const {
-  AuthProvider,
-} = require('../../dist/modules/auth/enums/auth-provider.enum');
+const { AuthProvider } = require('../../dist/modules/auth/auth.types');
 const { User } = require('../../dist/modules/users/entities/user.entity');
 
 async function seedAuthData(em) {
@@ -30,7 +27,7 @@ async function seedAuthData(em) {
 }
 
 async function run() {
-  const orm = await MikroORM.init(databaseOptions(context(DB_CONTEXTS.MAIN)));
+  const orm = await MikroORM.init(databaseOptions(DB_CONTEXTS.MAIN));
 
   try {
     await seedAuthData(orm.em.fork());

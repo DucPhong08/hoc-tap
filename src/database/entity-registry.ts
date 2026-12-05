@@ -1,8 +1,8 @@
 import type { AnyEntity, EntityClass } from '@mikro-orm/core';
-import { AuditLog } from '@/modules/audit-logs/audit-log.entity';
-import { SessionEntity } from '@/modules/auth/session.entity';
-import { Setting } from '@/modules/settings/setting.entity';
-import { User } from '@/modules/users/user.entity';
+import { AuditLog } from '@/modules/audit-logs/entities/audit-log.entity';
+import { SessionEntity } from '@/modules/auth/entities/session.entity';
+import { Setting } from '@/modules/settings/entities/setting.entity';
+import { User } from '@/modules/users/entities/user.entity';
 import { DB_CONTEXTS, type DbContext } from './database.constants';
 
 export const ENTITY_REGISTRY: Record<DbContext, EntityClass<AnyEntity>[]> = {

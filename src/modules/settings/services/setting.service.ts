@@ -10,8 +10,8 @@ import {
   SETTING_SCHEMA,
   type SettingKey,
   type SettingValue,
-} from './setting-key.constant';
-import { Setting } from './setting.entity';
+} from '../constants/setting-key.constant';
+import { Setting } from '../entities/setting.entity';
 
 @Injectable()
 export class SettingService {

@@ -2,10 +2,10 @@ import * as bcrypt from 'bcrypt';
 import { Role } from '@/common/constants/role.constant';
 import { num } from '@/config/env';
 import { defineExchangeResource } from '@/infra/exchange/exchange.types';
-import { CreateUserDto } from './create-user.dto';
-import { UpdateUserDto } from './update-user.dto';
-import { UserConditionDto } from './user-condition.dto';
-import { User } from './user.entity';
+import { CreateUserDto } from './dto/create-user.dto';
+import { UpdateUserDto } from './dto/update-user.dto';
+import { UserConditionDto } from './dto/user-condition.dto';
+import { User } from './entities/user.entity';
 
 async function hashImportedUsers(
   rows: CreateUserDto[],

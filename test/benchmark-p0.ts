@@ -3,17 +3,15 @@ import { randomUUID } from 'node:crypto';
 import type { Server } from 'http';
 import type { AddressInfo } from 'net';
 import autocannon from 'autocannon';
-import { ValidationPipe } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import { ThrottlerGuard } from '@nestjs/throttler';
 import type { MikroORM } from '@mikro-orm/core';
 import * as bcrypt from 'bcrypt';
 import { AppModule } from '@/app.module';
-import { AllExceptionsFilter } from '@/common/filters/all-exceptions.filter';
 import { Role } from '@/common/constants/role.constant';
 import { DB_ORMS } from '@/database/database.constants';
-import { User } from '@/modules/users/user.entity';
-import { SettingKey } from '@/modules/settings/setting-key.constant';
+import { User } from '@/modules/users/entities/user.entity';
+import { SettingKey } from '@/modules/settings/constants/setting-key.constant';
 
 interface AuthLoginData {
   accessToken: string;
@@ -148,14 +146,6 @@ async function main(): Promise<void> {
   }).compile();
 
   const app = moduleFixture.createNestApplication({ logger: false });
-  app.useGlobalPipes(
-    new ValidationPipe({
-      whitelist: true,
-      forbidNonWhitelisted: true,
-      transform: true,
-    }),
-  );
-  app.useGlobalFilters(new AllExceptionsFilter());
 
   const orms = app.get<MikroORM[]>(DB_ORMS);
   const [mainOrm, logsOrm] = orms;
@@ -235,7 +225,6 @@ async function main(): Promise<void> {
         description: `Seeded audit row ${idx}`,
         created_at: new Date(now.getTime() - idx * 500),
         updated_at: now,
-        deleted_at: null,
       });
     }
     await logsKnex.batchInsert('audit_logs', batch, 1000);
@@ -377,15 +366,15 @@ async function main(): Promise<void> {
       connections: 5,
     },
     {
-      label: 'GET /users/page?page=1&limit=20',
+      label: 'GET /users?page=1&limit=20',
       method: 'GET',
-      path: '/users/page?page=1&limit=20',
+      path: '/users?page=1&limit=20',
       token: adminToken,
     },
     {
-      label: 'GET /users/page (filter role=admin & sort=-createdAt)',
+      label: 'GET /users (filter role=admin & sort=-createdAt)',
       method: 'GET',
-      path: `/users/page?page=1&limit=20&sort=-createdAt&condition=${encodeURIComponent(JSON.stringify({ role: 'admin' }))}`,
+      path: '/users?page=1&limit=20&sort=-createdAt&filter[role]=admin',
       token: adminToken,
     },
     {
@@ -436,9 +425,9 @@ async function main(): Promise<void> {
       },
     },
     {
-      label: 'GET /audit-logs/page?page=1&limit=20 (100k rows)',
+      label: 'GET /audit-logs?page=1&limit=20 (100k rows)',
       method: 'GET',
-      path: '/audit-logs/page?page=1&limit=20',
+      path: '/audit-logs?page=1&limit=20',
       token: adminToken,
     },
     {
@@ -485,10 +474,10 @@ async function main(): Promise<void> {
     ['admin'],
   );
   const explainAuditPage = await logsKnex.raw(
-    'EXPLAIN (ANALYZE, BUFFERS) SELECT "a0".* FROM "audit_logs" AS "a0" WHERE "a0"."deleted_at" IS NULL ORDER BY "a0"."created_at" DESC LIMIT 20 OFFSET 0',
+    'EXPLAIN (ANALYZE, BUFFERS) SELECT "a0".* FROM "audit_logs" AS "a0" ORDER BY "a0"."created_at" DESC LIMIT 20 OFFSET 0',
   );
   const explainAuditCount = await logsKnex.raw(
-    'EXPLAIN (ANALYZE, BUFFERS) SELECT count(*) AS "count" FROM "audit_logs" AS "a0" WHERE "a0"."deleted_at" IS NULL',
+    'EXPLAIN (ANALYZE, BUFFERS) SELECT count(*) AS "count" FROM "audit_logs" AS "a0"',
   );
 
   console.log('\n=== P0_AUTOCANNON_BENCHMARK_JSON ===');

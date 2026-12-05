@@ -13,8 +13,8 @@ import {
   AUDIT_LOG_METADATA,
   type AuditLogProps,
   type LogActionData,
-} from './audit-log.constant';
-import { AuditLogQueueService } from './audit-log-queue.service';
+} from '../constants/audit-log.constant';
+import { AuditLogQueueService } from '../services/audit-log-queue.service';
 
 type AuditedRequest = Request & {
   [AUDIT_LOG_METADATA]?: Partial<LogActionData>;

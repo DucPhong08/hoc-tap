@@ -1,9 +1,13 @@
 import { defineResource } from '@/infra/base/resource';
-import { AuditLog } from './audit-log.entity';
+import { AuditLogConditionDto } from './dto/audit-log-condition.dto';
+import { AuditLog } from './entities/audit-log.entity';
 
 export const AuditLogResource = defineResource({
   entity: AuditLog,
   path: 'audit-logs',
+  dto: {
+    condition: AuditLogConditionDto,
+  },
   routes: {
     only: ['getPage', 'getMany', 'getById'],
   },

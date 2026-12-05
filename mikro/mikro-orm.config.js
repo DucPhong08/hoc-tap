@@ -1,11 +1,10 @@
 const { defineConfig } = require('@mikro-orm/core');
 const { MongoDriver } = require('@mikro-orm/mongodb');
 const { DB_CONTEXTS } = require('../dist/database/database.constants');
-const { context } = require('../dist/database/database.contexts');
-const { databaseOptions } = require('../dist/database/env/database.options');
+const { databaseOptions } = require('../dist/database/database.options');
 
 const contextName = process.env.MIKRO_ORM_CLI_CONTEXT ?? DB_CONTEXTS.MAIN;
-const options = databaseOptions(context(contextName));
+const options = databaseOptions(contextName);
 
 if (options.driver === MongoDriver) {
   throw new Error(

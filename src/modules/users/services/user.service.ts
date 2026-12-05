@@ -8,9 +8,9 @@ import {
   BaseRepository,
   InjectRepo,
 } from '@/infra/repositories/base.repository';
-import type { CreateUserDto } from './create-user.dto';
-import type { UpdateProfileDto, UpdateUserDto } from './update-user.dto';
-import { User } from './user.entity';
+import type { CreateUserDto } from '../dto/create-user.dto';
+import type { UpdateProfileDto, UpdateUserDto } from '../dto/update-user.dto';
+import { User } from '../entities/user.entity';
 
 @Injectable()
 export class UserService extends BaseService<

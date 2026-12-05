@@ -12,8 +12,8 @@ import { CreateRequestContext, MikroORM } from '@mikro-orm/core';
 import { InjectMikroORM } from '@mikro-orm/nestjs';
 import { QueueName, AuditLogJob } from '@/common/constants/queue.constant';
 import { DB_CONTEXTS } from '@/database/database.constants';
-import { AuditLogService } from './audit-log.service';
-import type { LogActionData } from './audit-log.constant';
+import { AuditLogService } from '../services/audit-log.service';
+import type { LogActionData } from '../constants/audit-log.constant';
 
 export type AuditLogJobPayload = {
   log: LogActionData;

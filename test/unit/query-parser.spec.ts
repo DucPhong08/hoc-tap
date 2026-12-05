@@ -195,4 +195,26 @@ describe('defineResource & parseQuery (Pure Unit Specs)', () => {
     const asAdmin = parseQuery({ withDeleted: 'true' }, userRes, adminUser);
     expect(asAdmin.withDeleted).toBe(true);
   });
+
+  it('hỗ trợ cả cú pháp ?condition={"role":"admin"} của QLĐT qua cùng một bộ lọc allowlist', () => {
+    const parsed = parseQuery(
+      { condition: JSON.stringify({ role: 'admin', age: { gte: 20 } }) },
+      userRes,
+      adminUser,
+    );
+    expect(parsed.where).toEqual({
+      $and: [{ role: 'admin' }, { age: { $gte: 20 } }],
+    });
+
+    expectAppError(
+      () =>
+        parseQuery(
+          { condition: JSON.stringify({ password: 'leak' }) },
+          userRes,
+          adminUser,
+        ),
+      400,
+      'QUERY_FIELD_NOT_ALLOWED',
+    );
+  });
 });

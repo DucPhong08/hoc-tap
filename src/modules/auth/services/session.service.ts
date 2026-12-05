@@ -10,9 +10,9 @@ import {
   BaseRepository,
   InjectRepo,
 } from '@/infra/repositories/base.repository';
-import type { User } from '@/modules/users/user.entity';
-import type { JwtPayload, RequestMeta, TokenPair } from './auth.types';
-import { SessionEntity } from './session.entity';
+import type { User } from '@/modules/users/entities/user.entity';
+import type { JwtPayload, RequestMeta, TokenPair } from '../auth.types';
+import { SessionEntity } from '../entities/session.entity';
 
 @Injectable()
 export class SessionService {

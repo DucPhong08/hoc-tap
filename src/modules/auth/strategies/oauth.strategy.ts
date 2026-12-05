@@ -17,7 +17,7 @@ import {
 } from 'passport-google-oauth20';
 import { Observable } from 'rxjs';
 import { AppError } from '@/common/errors/app.error';
-import { AuthProvider, type OAuthProfile } from './auth.types';
+import { AuthProvider, type OAuthProfile } from '../auth.types';
 
 function toOAuthProfile(
   provider: AuthProvider,

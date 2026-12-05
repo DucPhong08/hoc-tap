@@ -12,7 +12,7 @@ import {
 } from '@nestjs/websockets';
 import { Server, Socket } from 'socket.io';
 import type { IAuthUser } from '@/common/interfaces/auth-user.interface';
-import { SessionService } from '@/modules/auth/session.service';
+import { SessionService } from '@/modules/auth/services/session.service';
 
 interface AuthenticatedSocket extends Socket {
   userId?: string;

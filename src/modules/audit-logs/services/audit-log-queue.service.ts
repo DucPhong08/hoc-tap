@@ -2,8 +2,8 @@ import { Injectable, Logger, Optional } from '@nestjs/common';
 import { InjectQueue } from '@nestjs/bull';
 import type { Queue } from 'bull';
 import { QueueName, AuditLogJob } from '@/common/constants/queue.constant';
-import type { AuditLogJobPayload } from './audit-log.processor';
-import type { LogActionData } from './audit-log.constant';
+import type { AuditLogJobPayload } from '../processors/audit-log.processor';
+import type { LogActionData } from '../constants/audit-log.constant';
 import { AuditLogService } from './audit-log.service';
 
 @Injectable()

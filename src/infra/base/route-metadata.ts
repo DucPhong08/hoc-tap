@@ -14,7 +14,7 @@ import { Authorize } from '@/common/decorators/authorize.decorator';
 import { Public } from '@/common/decorators/public.decorator';
 import { DeleteManyByIdsDto } from '@/common/dto/delete-many-by-ids.dto';
 import type { BaseEntity } from '@/common/entity/base.entity';
-import { AuditAction } from '@/modules/audit-logs/audit-log.constant';
+import { AuditAction } from '@/modules/audit-logs/constants/audit-log.constant';
 import type { ResourceDefinition, RouteName } from './base.types';
 
 const ROUTES: readonly RouteName[] = [
@@ -73,23 +73,26 @@ function okEnvelope(
   });
 }
 
+function conditionDoc(ConditionDto?: Type<unknown>): MethodDecorator[] {
+  if (!ConditionDto) return [];
+  return [
+    ApiQuery({
+      name: 'filter',
+      required: false,
+      style: 'deepObject',
+      explode: true,
+      type: ConditionDto,
+    }),
+  ];
+}
+
 function buildReadRouteSpec(
   route: 'getPage' | 'getMany' | 'getOne' | 'getById',
   entityRef: Record<string, string>,
   ConditionDto?: Type<unknown>,
 ): RouteSpec {
   const notFound = ApiResponse({ status: HttpStatus.NOT_FOUND });
-  const filterDoc = ConditionDto
-    ? [
-        ApiQuery({
-          name: 'filter',
-          required: false,
-          style: 'deepObject',
-          explode: true,
-          type: ConditionDto,
-        }),
-      ]
-    : [];
+  const filterDoc = conditionDoc(ConditionDto);
 
   switch (route) {
     case 'getPage':
@@ -147,6 +150,7 @@ function buildWriteRouteSpec(
   ];
   const okEntity = okEnvelope(entityRef);
   const okCount = okEnvelope(COUNT_SCHEMA);
+  const filterDoc = conditionDoc(ctx.ConditionDto);
 
   const specs: Record<typeof route, RouteSpec> = {
     create: {
@@ -161,7 +165,12 @@ function buildWriteRouteSpec(
     updateOne: {
       paramTypes: [Object, Object, ctx.UpdateDto],
       audit: AuditAction.UPDATE,
-      decorators: [Put('one'), ApiBody({ type: ctx.UpdateDto }), okEntity],
+      decorators: [
+        Put('one'),
+        ...filterDoc,
+        ApiBody({ type: ctx.UpdateDto }),
+        okEntity,
+      ],
     },
     updateMany: {
       paramTypes: [Object, ctx.BulkUpdateDto],
@@ -170,7 +179,7 @@ function buildWriteRouteSpec(
     },
     deleteOne: {
       audit: AuditAction.DELETE,
-      decorators: [Delete('one'), ...noContent],
+      decorators: [Delete('one'), ...filterDoc, ...noContent],
     },
     deleteMany: {
       paramTypes: [Object, DeleteManyByIdsDto],

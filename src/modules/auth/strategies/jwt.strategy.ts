@@ -5,8 +5,8 @@ import { ExtractJwt, Strategy } from 'passport-jwt';
 import { AppError } from '@/common/errors/app.error';
 import type { IAuthUser } from '@/common/interfaces/auth-user.interface';
 import type { AuthConfig } from '@/config/configuration';
-import type { JwtPayload } from './auth.types';
-import { SessionService } from './session.service';
+import type { JwtPayload } from '../auth.types';
+import { SessionService } from '../services/session.service';
 
 @Injectable()
 export class JwtStrategy extends PassportStrategy(Strategy, 'jwt') {

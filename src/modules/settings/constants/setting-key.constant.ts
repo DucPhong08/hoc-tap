@@ -1,5 +1,5 @@
-import { GeneralInfo } from './general-info';
-import { MaintenanceSettings } from './maintenance-settings';
+import { GeneralInfo } from '../entities/value-objects/general-info';
+import { MaintenanceSettings } from '../entities/value-objects/maintenance-settings';
 
 export const SETTING_SCHEMA = {
   MAINTENANCE_SETTINGS: MaintenanceSettings,

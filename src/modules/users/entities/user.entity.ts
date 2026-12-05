@@ -11,7 +11,7 @@ import { Exclude } from 'class-transformer';
 import { SoftDeletableEntity } from '@/common/entity/base.entity';
 import { Role } from '@/common/constants/role.constant';
 import { AuthProvider } from '@/modules/auth/auth.types';
-import type { SessionEntity } from '@/modules/auth/session.entity';
+import type { SessionEntity } from '@/modules/auth/entities/session.entity';
 
 @Entity({ tableName: 'users' })
 export class User extends SoftDeletableEntity {

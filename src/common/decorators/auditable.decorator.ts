@@ -4,7 +4,7 @@ import {
   AUDIT_LOG_METADATA,
   type AuditAction,
   type AuditLogProps,
-} from '@/modules/audit-logs/audit-log.constant';
+} from '@/modules/audit-logs/constants/audit-log.constant';
 
 export { AUDIT_LOG_KEY, AUDIT_LOG_METADATA };
 export type { AuditLogProps };

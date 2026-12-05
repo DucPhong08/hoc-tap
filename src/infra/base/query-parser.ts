@@ -227,6 +227,25 @@ function parseNestedFilter(
   }
 }
 
+function toConditionObject(rawObj: unknown): Record<string, unknown> {
+  let parsed: unknown = rawObj;
+  if (typeof rawObj === 'string') {
+    try {
+      parsed = JSON.parse(rawObj) as unknown;
+    } catch {
+      throw AppError.badRequest('VALIDATION_ERROR', [
+        { field: 'condition', code: 'INVALID_JSON', message: 'INVALID_JSON' },
+      ]);
+    }
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw AppError.badRequest('VALIDATION_ERROR', [
+      { field: 'condition', code: 'INVALID_OBJECT', message: 'INVALID_OBJECT' },
+    ]);
+  }
+  return parsed as Record<string, unknown>;
+}
+
 function parseFilterClauses(
   query: Record<string, unknown>,
   filterable: ReadonlySet<string>,
@@ -264,9 +283,10 @@ function parseFilterClauses(
     if (match) pushClause(match[1] ?? '', match[2] ?? 'eq', val);
   }
 
-  const nested = query.filter;
-  if (nested && typeof nested === 'object' && !Array.isArray(nested)) {
-    parseNestedFilter(nested as Record<string, unknown>, pushClause);
+  for (const rawObj of [query.filter, query.condition]) {
+    if (rawObj !== undefined) {
+      parseNestedFilter(toConditionObject(rawObj), pushClause);
+    }
   }
 
   if (typeof query.q === 'string' && query.q.trim()) {

@@ -40,6 +40,10 @@ import type {
   RepositoryConfig,
 } from '@/infra/base/base.types';
 
+type OneOpts<E> = FindOneOptions<E, never, '*', never>;
+type FailOpts<E> = FindOneOrFailOptions<E, never, '*', never>;
+type ManyOpts<E> = FindOptions<E, never, '*', never>;
+
 export const getRepoToken = (entity: EntityClass<AnyEntity>): string =>
   `BASE_REPO:${entity.name}`;
 
@@ -128,62 +132,60 @@ export class BaseRepository<E extends BaseEntity> {
       .execute<R[]>(sql, [...params], 'all', em.getTransactionContext());
   }
 
-  private findOptions<Opts = FindOptions<E, never, '*', never>>(
+  private findOptions<Opts = ManyOpts<E>>(
     method?: ReadMethod,
     opts?: QueryOptions<E>,
     extra?: { offset?: number },
   ): Opts {
     const populate =
       opts?.populate ?? (method ? this.config?.populate?.[method] : undefined);
-    const raw: Record<string, unknown> = {};
-    if (opts?.select?.length) raw.fields = [...opts.select];
-    if (populate?.length) raw.populate = [...populate];
-    if (opts?.sort) raw.orderBy = opts.sort;
-    if (opts?.limit !== undefined) raw.limit = opts.limit;
-    if (extra?.offset !== undefined) raw.offset = extra.offset;
-    if (opts?.lean) raw.disableIdentityMap = true;
-    if (this.supportsSoftDelete && opts?.withDeleted) {
-      raw.filters = { [SOFT_DELETE_FILTER]: false };
-    }
+    const raw: Record<string, unknown> = {
+      ...(opts?.select?.length && { fields: [...opts.select] }),
+      ...(populate?.length && { populate: [...populate] }),
+      ...(opts?.sort && { orderBy: opts.sort }),
+      ...(opts?.limit !== undefined && { limit: opts.limit }),
+      ...(extra?.offset !== undefined && { offset: extra.offset }),
+      ...(opts?.lean && { disableIdentityMap: true }),
+      ...(this.supportsSoftDelete &&
+        opts?.withDeleted && { filters: { [SOFT_DELETE_FILTER]: false } }),
+    };
     // Ranh giới ORM: đóng gói tuỳ chọn đọc động (fields, populate, orderBy, filters) sang FindOptions của MikroORM
     return raw as unknown as Opts;
   }
 
   findById(id: string, opts?: QueryOptions<E>): Promise<E | null> {
+    const opt = this.findOptions<OneOpts<E>>('getById', opts);
     return this.em(opts?.tx).findOne<E, never, '*', never>(
       this.entityClass,
       this.byId(id),
-      this.findOptions<FindOneOptions<E, never, '*', never>>('getById', opts),
+      opt,
     );
   }
 
   getById(id: string, opts?: QueryOptions<E>): Promise<E> {
+    const opt = this.findOptions<FailOpts<E>>('getById', opts);
     return this.em(opts?.tx).findOneOrFail<E, never, '*', never>(
       this.entityClass,
       this.byId(id),
-      this.findOptions<FindOneOrFailOptions<E, never, '*', never>>(
-        'getById',
-        opts,
-      ),
+      opt,
     );
   }
 
   findOne(where: FilterQuery<E>, opts?: QueryOptions<E>): Promise<E | null> {
+    const opt = this.findOptions<OneOpts<E>>('getOne', opts);
     return this.em(opts?.tx).findOne<E, never, '*', never>(
       this.entityClass,
       where,
-      this.findOptions<FindOneOptions<E, never, '*', never>>('getOne', opts),
+      opt,
     );
   }
 
   getOne(where: FilterQuery<E>, opts?: QueryOptions<E>): Promise<E> {
+    const opt = this.findOptions<FailOpts<E>>('getOne', opts);
     return this.em(opts?.tx).findOneOrFail<E, never, '*', never>(
       this.entityClass,
       where,
-      this.findOptions<FindOneOrFailOptions<E, never, '*', never>>(
-        'getOne',
-        opts,
-      ),
+      opt,
     );
   }
 
@@ -266,19 +268,22 @@ export class BaseRepository<E extends BaseEntity> {
     return entity;
   }
 
+  private toBatchEntities(rows: object[], tx: EntityManager): E[] {
+    return rows.map((row) =>
+      tx.create<E>(this.entityClass, this.toEntityData(row), {
+        managed: false,
+        partial: true,
+      }),
+    );
+  }
+
   async insertMany(rows: object[], opts?: ActionContext): Promise<BulkResult> {
     if (!rows.length) return { count: 0 };
     const chunkSize = opts?.chunkSize ?? IMPORT_CHUNK_SIZE;
-
     return this.transactional(async (tx) => {
       for (let i = 0; i < rows.length; i += chunkSize) {
-        const entities = rows.slice(i, i + chunkSize).map((row) =>
-          tx.create<E>(this.entityClass, this.toEntityData(row), {
-            managed: false,
-            partial: true,
-          }),
-        );
-        await tx.insertMany(this.entityClass, entities);
+        const batch = this.toBatchEntities(rows.slice(i, i + chunkSize), tx);
+        await tx.insertMany(this.entityClass, batch);
       }
       return { count: rows.length };
     }, opts?.tx);
@@ -291,16 +296,10 @@ export class BaseRepository<E extends BaseEntity> {
   ): Promise<BulkResult> {
     if (!rows.length) return { count: 0 };
     const chunkSize = opts?.chunkSize ?? IMPORT_CHUNK_SIZE;
-
     return this.transactional(async (tx) => {
       for (let i = 0; i < rows.length; i += chunkSize) {
-        const entities = rows.slice(i, i + chunkSize).map((row) =>
-          tx.create<E>(this.entityClass, this.toEntityData(row), {
-            managed: false,
-            partial: true,
-          }),
-        );
-        await tx.upsertMany(this.entityClass, entities, {
+        const batch = this.toBatchEntities(rows.slice(i, i + chunkSize), tx);
+        await tx.upsertMany(this.entityClass, batch, {
           batchSize: chunkSize,
           onConflictFields: conflictFields,
           onConflictAction: 'merge',

@@ -7,8 +7,8 @@ import {
   BaseRepository,
   InjectRepo,
 } from '@/infra/repositories/base.repository';
-import type { LogActionData } from './audit-log.constant';
-import { AuditLog } from './audit-log.entity';
+import type { LogActionData } from '../constants/audit-log.constant';
+import { AuditLog } from '../entities/audit-log.entity';
 
 const DEFAULT_RETENTION_DAYS = 90;
 

@@ -1,7 +1,7 @@
 import { Entity, Index, ManyToOne, Property, type Opt } from '@mikro-orm/core';
 import { Exclude } from 'class-transformer';
 import { BaseEntity } from '@/common/entity/base.entity';
-import { User } from '@/modules/users/user.entity';
+import { User } from '@/modules/users/entities/user.entity';
 
 @Entity({ tableName: 'sessions' })
 @Index({ properties: ['user', 'isRevoked'] })

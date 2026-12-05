@@ -13,12 +13,12 @@ import type {
   OAuthProfile,
   RequestMeta,
   TokenPair,
-} from './auth.types';
-import { LoginDto } from './login.dto';
-import { RefreshTokenDto } from './refresh-token.dto';
-import { RegisterDto } from './register.dto';
-import { AuthService } from './auth.service';
-import { OAuthGuard } from './oauth.strategy';
+} from '../auth.types';
+import { LoginDto } from '../dto/login.dto';
+import { RefreshTokenDto } from '../dto/refresh-token.dto';
+import { RegisterDto } from '../dto/register.dto';
+import { AuthService } from '../services/auth.service';
+import { OAuthGuard } from '../strategies/oauth.strategy';
 
 const metaOf = (req: Pick<Request, 'ip' | 'headers'>): RequestMeta => ({
   ipAddress: req.ip,

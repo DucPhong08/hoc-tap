@@ -43,12 +43,10 @@ export default defineConfig(
       '@typescript-eslint/no-unsafe-member-access': 'error',
       '@typescript-eslint/no-unsafe-return': 'error',
       '@typescript-eslint/no-unsafe-call': 'error',
-      '@typescript-eslint/require-await': 'warn',
+      '@typescript-eslint/require-await': 'error',
       'no-prototype-builtins': 'error',
-
-      // Bước 2 (Nỗi đau 7): tạm đặt mức 'warn' để đo vi phạm hiện có, nâng lên 'error' ở Bước 6
       '@typescript-eslint/consistent-type-imports': [
-        'warn',
+        'error',
         {
           prefer: 'type-imports',
           fixStyle: 'inline-type-imports',
@@ -56,7 +54,7 @@ export default defineConfig(
         },
       ],
       'no-restricted-syntax': [
-        'warn',
+        'error',
         {
           selector: 'TSEnumDeclaration',
           message:
@@ -76,15 +74,15 @@ export default defineConfig(
     ignores: ['**/*.spec.ts', '**/*.test.ts'],
     rules: {
       'max-lines': [
-        'warn',
+        'error',
         { max: 400, skipBlankLines: true, skipComments: true },
       ],
       'max-lines-per-function': [
-        'warn',
+        'error',
         { max: 80, skipBlankLines: true, skipComments: true },
       ],
-      'max-params': ['warn', 4],
-      'max-depth': ['warn', 3],
+      'max-params': ['error', 4],
+      'max-depth': ['error', 3],
     },
   },
 
@@ -99,7 +97,7 @@ export default defineConfig(
     ],
     rules: {
       'no-restricted-imports': [
-        'warn',
+        'error',
         {
           paths: [
             {
@@ -117,7 +115,7 @@ export default defineConfig(
     files: ['src/modules/**/*controller.ts'],
     rules: {
       'no-restricted-imports': [
-        'warn',
+        'error',
         {
           patterns: [
             {
