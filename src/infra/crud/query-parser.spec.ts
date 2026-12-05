@@ -70,7 +70,7 @@ describe('defineResource & parseQuery (Pure Unit Specs)', () => {
       filterable: ['email', 'role', 'isActive', 'age'],
       sortable: ['createdAt', 'email'],
       searchable: ['email', 'firstName'],
-      defaultSort: { createdAt: -1 },
+      defaultSort: { createdAt: 'desc' },
       maxLimit: 50,
     },
   });

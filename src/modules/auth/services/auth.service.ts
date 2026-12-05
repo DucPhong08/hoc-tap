@@ -179,10 +179,9 @@ export class AuthService {
           `error-account-locked-try-again-in-${mins}-minutes`,
         );
       }
-      user =
-        (await this.userService.repo.updateById(user.id, {
-          avatar: profile.avatar,
-        })) ?? user;
+      user = await this.userService.repo.updateById(user.id, {
+        avatar: profile.avatar,
+      });
     } else {
       user = await this.userService.repo.create({
         email,

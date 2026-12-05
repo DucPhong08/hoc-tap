@@ -152,6 +152,12 @@ const StaffResource = defineResource({
             ]
           : [],
       ),
+    beforeSave: (rows) => {
+      if (simulateMidCommitCrash) {
+        throw new Error('SIMULATED_MID_TX_CRASH');
+      }
+      return rows;
+    },
   },
   export: {
     enabled: true,
@@ -167,13 +173,6 @@ class StaffService extends CrudService<
 > {
   constructor(@InjectRepo(StaffRecord) repo: BaseRepository<StaffRecord>) {
     super(repo);
-  }
-
-  override beforeImportSave(rows: CreateStaffDto[]): Partial<StaffRecord>[] {
-    if (simulateMidCommitCrash) {
-      throw new Error('SIMULATED_MID_TX_CRASH');
-    }
-    return rows;
   }
 }
 
@@ -500,11 +499,12 @@ describe('Phase 5 — Import / Export v2 Full User-Journey, Concurrency & 5,000-
       'EXISTS_WILL_UPDATE',
       'INVALID',
     ]);
-    // Chuẩn hoá NFC thành công
-    expect(
-      (dryRun.body.data.rows[0]?.normalized as Record<string, unknown>)
-        ?.fullName,
-    ).toBe(decomposedName.normalize('NFC'));
+    // Chuẩn hoá NFC thành công trên nhánh VALID của discriminated union
+    const firstRow = dryRun.body.data.rows[0];
+    expect(firstRow?.status).toBe('VALID');
+    if (firstRow?.status === 'VALID') {
+      expect(firstRow.data.fullName).toBe(decomposedName.normalize('NFC'));
+    }
 
     // All-or-nothing chặn commit khi còn dòng lỗi -> 422 và 0 dòng mới được ghi vào DB!
     const blockedCommit = await uploadXlsx(

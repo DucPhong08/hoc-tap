@@ -58,7 +58,7 @@ const HardTagResource = defineResource({
   dto: { create: CreateHardTagDto, update: UpdateHardTagDto },
   access: { read: 'public', write: [Role.ADMIN] },
   routes: {
-    except: ['updateOne', 'deleteOne', 'bulkUpdate', 'bulkDelete'],
+    except: ['getOne', 'updateOne', 'deleteOne', 'updateMany', 'deleteMany'],
   },
   query: {
     filterable: ['slug', 'name'],
@@ -79,7 +79,7 @@ class HardTagService extends CrudService<
   }
 
   async createBatchAtomic(items: CreateHardTagDto[], failAtSecond = false) {
-    return this.withTransaction(async (tx) => {
+    return this.repo.transactional(async (tx) => {
       const first = items[0];
       const second = items[1];
       if (first) await this.create(first, { tx });
@@ -158,7 +158,7 @@ const SoftAccountResource = defineResource({
     restore: [Role.ADMIN],
   },
   routes: {
-    except: ['updateOne', 'deleteOne'],
+    except: ['getOne', 'updateOne', 'deleteOne'],
   },
   query: {
     filterable: ['email', 'role', 'isActive'],

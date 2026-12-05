@@ -2,30 +2,25 @@ import { plainToInstance } from 'class-transformer';
 import { validateSync, type ValidationError } from 'class-validator';
 import * as exceljs from 'exceljs';
 import type { Response } from 'express';
-import type {
-  EntityData,
-  FilterQuery,
-  RequiredEntityData,
-} from '@mikro-orm/core';
 import type { BaseEntity } from '@/common/entity/base.entity';
 import { AppError, type ErrorDetail } from '@/common/errors/app.error';
 import type { IAuthUser } from '@/common/interfaces/auth-user.interface';
+import type { BaseRepository } from './base.repository';
 import {
   EXPORT_STREAM_BATCH_SIZE,
   IMPORT_CHUNK_SIZE,
   MAX_IMPORT_ROWS,
 } from './crud.constants';
-import { CrudService } from './crud.service';
 import type {
   ColumnDef,
   ImportCommitMode,
   ImportCommitResult,
   ImportConflictStrategy,
   ImportContext,
-  ImportRowError,
-  ImportRowReport,
+  ImportRow,
   ImportValidationResult,
   ResourceDefinition,
+  RowIssue,
 } from './crud.types';
 import { parseQuery } from './query-parser';
 
@@ -48,11 +43,22 @@ export const EXCEL_CONTENT_TYPE =
 const TRUE_TOKENS = new Set(['true', '1', 'x', 'yes', 'có', 'co']);
 const FALSE_TOKENS = new Set(['false', '0', '', 'no', 'không', 'khong']);
 
+/** Ranh giới đọc thuộc tính động theo tên trường metadata trên object đã xác thực. */
+function readProp(target: object, key: string): unknown {
+  return (target as Record<string, unknown>)[key];
+}
+
 function asText(val: unknown): string {
   if (typeof val === 'string') return val;
   if (typeof val === 'number' || typeof val === 'boolean') return String(val);
   if (val instanceof Date) return val.toISOString();
   return '';
+}
+
+function toArrayBuffer(buf: Buffer): ArrayBuffer {
+  const copy = new Uint8Array(buf.byteLength);
+  copy.set(buf);
+  return copy.buffer;
 }
 
 export function setWorkbookHeaders(
@@ -79,8 +85,9 @@ export function resolveColumns<
   E extends BaseEntity,
   C extends object,
   U extends object,
+  Q extends object,
 >(
-  resource: ResourceDefinition<E, C, U>,
+  resource: ResourceDefinition<E, C, U, Q>,
   mode: 'import' | 'export',
 ): ResolvedColumn[] {
   const entries = Object.entries(resource.columns ?? {}) as Array<
@@ -154,11 +161,8 @@ function parseStrictDate(raw: unknown): Date | null {
   return Number.isNaN(iso.getTime()) ? null : iso;
 }
 
-function flattenDtoErrors(
-  errors: ValidationError[],
-  prefix = '',
-): ImportRowError[] {
-  const out: ImportRowError[] = [];
+function flattenDtoErrors(errors: ValidationError[], prefix = ''): RowIssue[] {
+  const out: RowIssue[] = [];
   for (const err of errors) {
     const field = prefix ? `${prefix}.${err.property}` : err.property;
     if (err.constraints) {
@@ -177,7 +181,8 @@ export async function buildImportTemplate<
   E extends BaseEntity,
   C extends object,
   U extends object,
->(resource: ResourceDefinition<E, C, U>): Promise<Buffer> {
+  Q extends object,
+>(resource: ResourceDefinition<E, C, U, Q>): Promise<Buffer> {
   const cols = resolveColumns(resource, 'import');
   if (!cols.length) throw AppError.badRequest('IMPORT_COLUMNS_NOT_CONFIGURED');
 
@@ -211,12 +216,10 @@ export async function buildImportTemplate<
     dataSheet.addRow(sample);
   }
 
-  // Ranh giới thư viện: truy cập model dataValidations của exceljs để gắn validation theo dải ô O(1)
-  const validations = (
-    dataSheet as unknown as {
-      dataValidations: { model: Record<string, exceljs.DataValidation> };
-    }
-  ).dataValidations.model;
+  const dvContainer = readProp(dataSheet, 'dataValidations') as
+    | { model: Record<string, exceljs.DataValidation> }
+    | undefined;
+  const validations = dvContainer?.model ?? {};
 
   let enumColIdx = 1;
   cols.forEach((col, idx) => {
@@ -276,10 +279,7 @@ async function extractRawRows(
     if (!payload.buffer.length) throw AppError.badRequest('IMPORT_EMPTY_FILE');
     const wb = new exceljs.Workbook();
     try {
-      // Ranh giới thư viện: tương thích kiểu Buffer<ArrayBufferLike> của Node 22 với exceljs
-      await wb.xlsx.load(
-        payload.buffer as unknown as Parameters<typeof wb.xlsx.load>[0],
-      );
+      await wb.xlsx.load(toArrayBuffer(payload.buffer));
     } catch {
       throw AppError.badRequest('INVALID_EXCEL_FILE');
     }
@@ -358,14 +358,81 @@ async function extractRawRows(
   throw AppError.badRequest('VALIDATION_ERROR');
 }
 
+function normalizeCellValue(
+  val: unknown,
+  col: ResolvedColumn,
+  enumLookup?: Map<string, string>,
+): { value?: unknown; error?: RowIssue } {
+  switch (col.type) {
+    case 'email':
+      return { value: asText(val).normalize('NFC').trim().toLowerCase() };
+    case 'string':
+      return { value: asText(val).normalize('NFC').trim() };
+    case 'number': {
+      const n =
+        typeof val === 'number'
+          ? val
+          : Number(asText(val).replace(/,/g, '').trim());
+      return Number.isFinite(n)
+        ? { value: n }
+        : {
+            error: {
+              field: col.field,
+              code: 'INVALID_NUMBER',
+              message: `${col.label} phải là số hợp lệ`,
+            },
+          };
+    }
+    case 'boolean': {
+      if (typeof val === 'boolean') return { value: val };
+      const token = asText(val).normalize('NFC').trim().toLowerCase();
+      if (TRUE_TOKENS.has(token)) return { value: true };
+      if (FALSE_TOKENS.has(token)) return { value: false };
+      return {
+        error: {
+          field: col.field,
+          code: 'INVALID_BOOLEAN',
+          message: `${col.label} không hợp lệ (chấp nhận Có/Không, true/false, 1/0)`,
+        },
+      };
+    }
+    case 'date': {
+      const d = parseStrictDate(val);
+      return d
+        ? { value: d }
+        : {
+            error: {
+              field: col.field,
+              code: 'INVALID_DATE',
+              message: `${col.label} không đúng định dạng ngày hợp lệ (dd/MM/yyyy)`,
+            },
+          };
+    }
+    case 'enum': {
+      const token = asText(val).normalize('NFC').trim().toLowerCase();
+      const resolved = enumLookup ? enumLookup.get(token) : asText(val).trim();
+      return resolved
+        ? { value: resolved }
+        : {
+            error: {
+              field: col.field,
+              code: 'INVALID_ENUM',
+              message: `${col.label} không thuộc danh sách giá trị cho phép`,
+            },
+          };
+    }
+  }
+}
+
 async function evaluateImport<
   E extends BaseEntity,
   C extends object,
   U extends object,
+  Q extends object,
 >(
   payload: ImportPayload,
-  resource: ResourceDefinition<E, C, U>,
-  service: CrudService<E, C, U>,
+  resource: ResourceDefinition<E, C, U, Q>,
+  repo: BaseRepository<E>,
   user: IAuthUser,
 ) {
   const cols = resolveColumns(resource, 'import');
@@ -380,7 +447,7 @@ async function evaluateImport<
   const rawRows = await extractRawRows(payload, cols);
   const CreateDto = resource.dto?.create;
 
-  const enumLookup = new Map<string, Map<string, string>>();
+  const enumLookups = new Map<string, Map<string, string>>();
   for (const col of cols) {
     if (col.type === 'enum' && col.enumLabels) {
       const map = new Map<string, string>();
@@ -388,24 +455,24 @@ async function evaluateImport<
         map.set(val.normalize('NFC').trim().toLowerCase(), val);
         map.set(label.normalize('NFC').trim().toLowerCase(), val);
       }
-      enumLookup.set(col.field, map);
+      enumLookups.set(col.field, map);
     }
   }
 
-  const reports: ImportRowReport<C>[] = [];
+  let rows: ImportRow<C>[] = [];
   const seenKeys = new Map<string, number>();
 
   for (const { rowNumber, raw } of rawRows) {
     const normalized: Record<string, unknown> = {};
-    const errors: ImportRowError[] = [];
+    const errors: RowIssue[] = [];
 
     for (const col of cols) {
       const val = raw[col.field];
-      if (
+      const empty =
         val === undefined ||
         val === null ||
-        (typeof val === 'string' && !val.trim())
-      ) {
+        (typeof val === 'string' && !val.trim());
+      if (empty) {
         if (col.required) {
           errors.push({
             field: col.field,
@@ -415,79 +482,9 @@ async function evaluateImport<
         }
         continue;
       }
-
-      switch (col.type) {
-        case 'email':
-          normalized[col.field] = asText(val)
-            .normalize('NFC')
-            .trim()
-            .toLowerCase();
-          break;
-        case 'string':
-          normalized[col.field] = asText(val).normalize('NFC').trim();
-          break;
-        case 'number': {
-          const n =
-            typeof val === 'number'
-              ? val
-              : Number(asText(val).replace(/,/g, '').trim());
-          if (!Number.isFinite(n)) {
-            errors.push({
-              field: col.field,
-              code: 'INVALID_NUMBER',
-              message: `${col.label} phải là số hợp lệ`,
-            });
-          } else {
-            normalized[col.field] = n;
-          }
-          break;
-        }
-        case 'boolean': {
-          if (typeof val === 'boolean') {
-            normalized[col.field] = val;
-            break;
-          }
-          const token = asText(val).normalize('NFC').trim().toLowerCase();
-          if (TRUE_TOKENS.has(token)) normalized[col.field] = true;
-          else if (FALSE_TOKENS.has(token)) normalized[col.field] = false;
-          else {
-            errors.push({
-              field: col.field,
-              code: 'INVALID_BOOLEAN',
-              message: `${col.label} không hợp lệ (chấp nhận Có/Không, true/false, 1/0)`,
-            });
-          }
-          break;
-        }
-        case 'date': {
-          const parsedDate = parseStrictDate(val);
-          if (!parsedDate) {
-            errors.push({
-              field: col.field,
-              code: 'INVALID_DATE',
-              message: `${col.label} không đúng định dạng ngày hợp lệ (dd/MM/yyyy)`,
-            });
-          } else {
-            normalized[col.field] = parsedDate;
-          }
-          break;
-        }
-        case 'enum': {
-          const lookup = enumLookup.get(col.field);
-          const token = asText(val).normalize('NFC').trim().toLowerCase();
-          const resolved = lookup ? lookup.get(token) : asText(val).trim();
-          if (!resolved) {
-            errors.push({
-              field: col.field,
-              code: 'INVALID_ENUM',
-              message: `${col.label} không thuộc danh sách giá trị cho phép`,
-            });
-          } else {
-            normalized[col.field] = resolved;
-          }
-          break;
-        }
-      }
+      const res = normalizeCellValue(val, col, enumLookups.get(col.field));
+      if (res.error) errors.push(res.error);
+      else normalized[col.field] = res.value;
     }
 
     let dtoInstance = normalized as C;
@@ -500,7 +497,7 @@ async function evaluateImport<
     }
 
     if (errors.length) {
-      reports.push({ rowNumber, status: 'INVALID', raw, errors });
+      rows.push({ rowNumber, status: 'INVALID', raw, errors });
       continue;
     }
 
@@ -510,11 +507,10 @@ async function evaluateImport<
         .join('||');
       const firstRow = seenKeys.get(compositeKey);
       if (firstRow !== undefined) {
-        reports.push({
+        rows.push({
           rowNumber,
           status: 'DUPLICATE_IN_FILE',
           raw,
-          normalized: dtoInstance,
           errors: [
             {
               field: keyCols[0]?.field,
@@ -528,98 +524,101 @@ async function evaluateImport<
       seenKeys.set(compositeKey, rowNumber);
     }
 
-    reports.push({
-      rowNumber,
-      status: 'VALID',
-      raw,
-      normalized: dtoInstance,
-      errors: [],
-    });
+    rows.push({ rowNumber, status: 'VALID', raw, data: dtoInstance });
   }
 
-  // Preload bản ghi tồn tại trong DB theo lô 500 khóa (bao gồm cả bản ghi xoá mềm)
   const existing = new Map<string, E>();
   const singleKey = keyCols.length === 1 ? keyCols[0] : undefined;
   if (singleKey) {
     const keyField = singleKey.field;
     const candidateKeys = [
       ...new Set(
-        reports
-          .filter((r) => r.status === 'VALID' && r.normalized)
-          .map((r) =>
-            asText((r.normalized as Record<string, unknown>)[keyField]),
-          )
-          .filter(Boolean),
+        rows.flatMap((r) =>
+          r.status === 'VALID' ? [asText(readProp(r.data, keyField))] : [],
+        ),
       ),
-    ];
+    ].filter(Boolean);
 
     for (let i = 0; i < candidateKeys.length; i += IMPORT_CHUNK_SIZE) {
       const batchKeys = candidateKeys.slice(i, i + IMPORT_CHUNK_SIZE);
-      // Ranh giới ORM: truy vấn lô theo trường khóa tự nhiên đã khai báo trong ResourceDefinition
-      const where = {
-        [keyField]: { $in: batchKeys },
-      } as unknown as FilterQuery<E>;
-      const found = await service.repo.list(where, {
-        limit: batchKeys.length,
-        withDeleted: true,
-        lean: true,
-      });
-      for (const entity of found) {
-        // Ranh giới ORM: đọc giá trị trường khóa tự nhiên từ thực thể E
-        const k = asText(
-          (entity as unknown as Record<string, unknown>)[keyField],
-        );
-        existing.set(k, entity);
-      }
-    }
-
-    for (const report of reports) {
-      if (report.status !== 'VALID' || !report.normalized) continue;
-      const k = asText(
-        (report.normalized as Record<string, unknown>)[keyField],
+      const found = await repo.getMany(
+        repo.where({ [keyField]: { $in: batchKeys } }),
+        { limit: batchKeys.length, withDeleted: true, lean: true },
       );
-      if (!existing.has(k)) continue;
-
-      if (onConflict === 'upsert') report.status = 'EXISTS_WILL_UPDATE';
-      else if (onConflict === 'skip') report.status = 'EXISTS_WILL_SKIP';
-      else {
-        report.status = 'INVALID';
-        report.errors.push({
-          field: keyField,
-          code: 'ALREADY_EXISTS',
-          message: `${singleKey.label} "${k}" đã tồn tại trong hệ thống`,
-        });
+      for (const entity of found) {
+        existing.set(asText(readProp(entity, keyField)), entity);
       }
     }
+
+    rows = rows.map((row): ImportRow<C> => {
+      if (row.status !== 'VALID') return row;
+      const k = asText(readProp(row.data, keyField));
+      const matched = existing.get(k);
+      if (!matched) return row;
+      if (onConflict === 'upsert') {
+        return {
+          rowNumber: row.rowNumber,
+          status: 'EXISTS_WILL_UPDATE',
+          raw: row.raw,
+          data: row.data,
+          existingId: matched.id,
+        };
+      }
+      if (onConflict === 'skip') {
+        return {
+          rowNumber: row.rowNumber,
+          status: 'EXISTS_WILL_SKIP',
+          raw: row.raw,
+          data: row.data,
+        };
+      }
+      return {
+        rowNumber: row.rowNumber,
+        status: 'INVALID',
+        raw: row.raw,
+        errors: [
+          {
+            field: keyField,
+            code: 'ALREADY_EXISTS',
+            message: `${singleKey.label} "${k}" đã tồn tại trong hệ thống`,
+          },
+        ],
+      };
+    });
   }
 
-  const candidates = reports.filter(
-    (r) =>
-      (r.status === 'VALID' || r.status === 'EXISTS_WILL_UPDATE') &&
-      r.normalized !== undefined,
-  );
-  if (
-    candidates.length &&
-    (service.validateImportBatch || resource.import?.validateBatch)
-  ) {
-    const dtos = candidates.map((r) => r.normalized!);
-    const ctx: ImportContext<E> = { user, existing, mode };
-    const issues = [
-      ...(service.validateImportBatch
-        ? await service.validateImportBatch(dtos, ctx)
-        : []),
-      ...(resource.import?.validateBatch
-        ? await resource.import.validateBatch(dtos, ctx)
-        : []),
-    ];
-    for (const issue of issues) {
-      const target = candidates[issue.rowIndex];
-      if (!target) continue;
-      target.status = 'INVALID';
-      target.errors.push({
-        field: issue.field,
-        code: issue.code,
-        message: issue.message,
+  if (resource.import?.validateBatch) {
+    const candidateIndices: number[] = [];
+    const candidateDtos: C[] = [];
+    rows.forEach((r, idx) => {
+      if (r.status === 'VALID' || r.status === 'EXISTS_WILL_UPDATE') {
+        candidateIndices.push(idx);
+        candidateDtos.push(r.data);
+      }
+    });
+
+    if (candidateDtos.length) {
+      const ctx: ImportContext<E> = { user, existing, mode };
+      const issues = await resource.import.validateBatch(candidateDtos, ctx);
+      const byRowIdx = new Map<number, RowIssue[]>();
+      for (const issue of issues) {
+        if (issue.rowIndex === undefined) continue;
+        const globalIdx = candidateIndices[issue.rowIndex];
+        if (globalIdx === undefined) continue;
+        const list = byRowIdx.get(globalIdx) ?? [];
+        list.push(issue);
+        byRowIdx.set(globalIdx, list);
+      }
+      rows = rows.map((r, idx) => {
+        const rowIssues = byRowIdx.get(idx);
+        return rowIssues?.length
+          ? {
+              rowNumber: r.rowNumber,
+              status: 'INVALID',
+              raw: r.raw,
+              errors: rowIssues,
+            }
+          : r;
       });
     }
   }
@@ -628,7 +627,7 @@ async function evaluateImport<
   let willUpdate = 0;
   let willSkip = 0;
   let invalid = 0;
-  for (const r of reports) {
+  for (const r of rows) {
     if (r.status === 'VALID') willCreate++;
     else if (r.status === 'EXISTS_WILL_UPDATE') willUpdate++;
     else if (r.status === 'EXISTS_WILL_SKIP') willSkip++;
@@ -636,9 +635,9 @@ async function evaluateImport<
   }
 
   const result: ImportValidationResult<C> = {
-    rows: reports,
+    rows,
     summary: {
-      total: reports.length,
+      total: rows.length,
       valid: willCreate + willUpdate,
       invalid,
       willCreate,
@@ -654,13 +653,14 @@ export async function validateImport<
   E extends BaseEntity,
   C extends object,
   U extends object,
+  Q extends object,
 >(
   payload: ImportPayload,
-  resource: ResourceDefinition<E, C, U>,
-  service: CrudService<E, C, U>,
+  resource: ResourceDefinition<E, C, U, Q>,
+  repo: BaseRepository<E>,
   user: IAuthUser,
 ): Promise<ImportValidationResult<C>> {
-  const { result } = await evaluateImport(payload, resource, service, user);
+  const { result } = await evaluateImport(payload, resource, repo, user);
   return result;
 }
 
@@ -668,18 +668,14 @@ export async function buildImportErrorWorkbook<
   E extends BaseEntity,
   C extends object,
   U extends object,
+  Q extends object,
 >(
   payload: ImportPayload,
-  resource: ResourceDefinition<E, C, U>,
-  service: CrudService<E, C, U>,
+  resource: ResourceDefinition<E, C, U, Q>,
+  repo: BaseRepository<E>,
   user: IAuthUser,
 ): Promise<Buffer> {
-  const { cols, result } = await evaluateImport(
-    payload,
-    resource,
-    service,
-    user,
-  );
+  const { cols, result } = await evaluateImport(payload, resource, repo, user);
   const wb = new exceljs.Workbook();
   const sheet = wb.addWorksheet('Dữ liệu', {
     views: [{ state: 'frozen', ySplit: 1 }],
@@ -710,7 +706,11 @@ export async function buildImportErrorWorkbook<
     for (const col of cols) {
       outRow[col.field] = escapeFormula(row.raw[col.field] ?? '');
     }
-    const errText = row.errors.map((e) => e.message).join('; ');
+    const errList =
+      row.status === 'INVALID' || row.status === 'DUPLICATE_IN_FILE'
+        ? row.errors
+        : [];
+    const errText = errList.map((e) => e.message).join('; ');
     outRow.__errors__ = escapeFormula(errText);
     const added = sheet.addRow(outRow);
     if (errText) {
@@ -727,97 +727,84 @@ export async function commitImport<
   E extends BaseEntity,
   C extends object,
   U extends object,
+  Q extends object,
 >(
   payload: ImportPayload,
-  resource: ResourceDefinition<E, C, U>,
-  service: CrudService<E, C, U>,
+  resource: ResourceDefinition<E, C, U, Q>,
+  repo: BaseRepository<E>,
   user: IAuthUser,
 ): Promise<ImportCommitResult> {
   const { keyCols, onConflict, mode, existing, result } = await evaluateImport(
     payload,
     resource,
-    service,
+    repo,
     user,
   );
 
   if (mode === 'all-or-nothing' && result.summary.invalid > 0) {
     const details = result.rows
-      .filter((r) => r.errors.length > 0)
-      .slice(0, 20)
-      .map<ErrorDetail>((r) => ({
-        field: r.errors[0]?.field,
-        code: r.errors[0]?.code ?? 'INVALID_ROW',
-        message: `Dòng ${r.rowNumber}: ${r.errors.map((e) => e.message).join('; ')}`,
-      }));
+      .flatMap((r) =>
+        r.status === 'INVALID' || r.status === 'DUPLICATE_IN_FILE'
+          ? [
+              {
+                field: r.errors[0]?.field,
+                code: r.errors[0]?.code ?? 'INVALID_ROW',
+                message: `Dòng ${r.rowNumber}: ${r.errors.map((e) => e.message).join('; ')}`,
+              },
+            ]
+          : [],
+      )
+      .slice(0, 20);
     throw AppError.unprocessable('IMPORT_VALIDATION_FAILED', details);
   }
 
-  const createReports = result.rows.filter(
-    (r) => r.status === 'VALID' && r.normalized !== undefined,
+  const createRows = result.rows.filter(
+    (r): r is Extract<ImportRow<C>, { status: 'VALID' }> =>
+      r.status === 'VALID',
   );
-  const updateReports = result.rows.filter(
-    (r) => r.status === 'EXISTS_WILL_UPDATE' && r.normalized !== undefined,
+  const updateRows = result.rows.filter(
+    (r): r is Extract<ImportRow<C>, { status: 'EXISTS_WILL_UPDATE' }> =>
+      r.status === 'EXISTS_WILL_UPDATE',
   );
   const allDtos = [
-    ...createReports.map((r) => r.normalized!),
-    ...updateReports.map((r) => r.normalized!),
+    ...createRows.map((r) => r.data),
+    ...updateRows.map((r) => r.data),
   ];
 
   const chunkSize = resource.import?.chunkSize ?? IMPORT_CHUNK_SIZE;
   const keyFields = keyCols.map((c) => c.field as keyof E & string);
-  const singleKeyField = keyFields.length === 1 ? keyFields[0] : undefined;
+  const existingById = new Map<string, E>(
+    [...existing.values()].map((item) => [item.id, item]),
+  );
 
-  const commitSummary = await service.repo.transactional(async (tx) => {
+  const commitSummary = await repo.transactional(async (tx) => {
     const ctx: ImportContext<E> = { user, tx, existing, mode };
-    // Ranh giới ORM: khởi tạo mảng dữ liệu chuẩn bị ghi từ danh sách DTO đã qua kiểm tra
-    let prepared = allDtos as unknown as Partial<E>[];
+    const prepared: object[] =
+      allDtos.length && resource.import?.beforeSave
+        ? await resource.import.beforeSave(allDtos, ctx)
+        : allDtos;
 
-    if (allDtos.length && service.beforeImportSave) {
-      prepared = await service.beforeImportSave(allDtos, ctx);
-    }
-    if (allDtos.length && resource.import?.beforeSave) {
-      // Ranh giới ORM: cho phép resource hook biến đổi tiếp dữ liệu trước khi ghi lô
-      prepared = await resource.import.beforeSave(
-        prepared as unknown as C[],
-        ctx,
-      );
-    }
-
-    const toCreate = prepared.slice(0, createReports.length);
-    const toUpdate = prepared.slice(createReports.length).map((row, idx) => {
-      const dto = updateReports[idx]?.normalized as
-        | Record<string, unknown>
-        | undefined;
-      const prev =
-        singleKeyField && dto
-          ? existing.get(asText(dto[singleKeyField]))
-          : undefined;
+    const toCreate = prepared.slice(0, createRows.length);
+    const toUpdate = prepared.slice(createRows.length).map((row, idx) => {
+      const existingId = updateRows[idx]?.existingId;
+      const prev = existingId ? existingById.get(existingId) : undefined;
       return {
         ...(prev && { id: prev.id, createdAt: prev.createdAt }),
         ...row,
         updatedAt: new Date(),
-        ...(service.repo.supportsSoftDelete && { deletedAt: null }),
-      } as Partial<E>;
+        ...(repo.supportsSoftDelete && { deletedAt: null }),
+      };
     });
 
     if (keyFields.length > 0 && onConflict === 'upsert') {
-      const merged = [...toCreate, ...toUpdate] as EntityData<E>[];
+      const merged = [...toCreate, ...toUpdate];
       if (merged.length) {
-        await service.repo.upsertMany(merged, keyFields, { tx, chunkSize });
+        await repo.upsertMany(merged, keyFields, { tx, chunkSize });
       }
     } else {
-      if (toCreate.length) {
-        // Ranh giới ORM: chuyển mảng bản ghi hợp lệ đã qua CreateDto/beforeSave sang RequiredEntityData<E>[]
-        await service.repo.insertMany(
-          toCreate as unknown as RequiredEntityData<E>[],
-          { tx, chunkSize },
-        );
-      }
+      if (toCreate.length) await repo.insertMany(toCreate, { tx, chunkSize });
       if (toUpdate.length && keyFields.length > 0) {
-        await service.repo.upsertMany(toUpdate as EntityData<E>[], keyFields, {
-          tx,
-          chunkSize,
-        });
+        await repo.upsertMany(toUpdate, keyFields, { tx, chunkSize });
       }
     }
 
@@ -839,13 +826,15 @@ export async function streamExportWorkbook<
   E extends BaseEntity,
   C extends object,
   U extends object,
->(
-  res: Response,
-  rawQuery: Record<string, unknown>,
-  resource: ResourceDefinition<E, C, U>,
-  service: CrudService<E, C, U>,
-  user?: IAuthUser,
-): Promise<void> {
+  Q extends object,
+>(params: {
+  res: Response;
+  rawQuery: Record<string, unknown>;
+  resource: ResourceDefinition<E, C, U, Q>;
+  repo: BaseRepository<E>;
+  user?: IAuthUser;
+}): Promise<void> {
+  const { res, rawQuery, resource, repo, user } = params;
   const cols = resolveColumns(resource, 'export');
   if (!cols.length) throw AppError.badRequest('EXPORT_COLUMNS_NOT_CONFIGURED');
 
@@ -871,17 +860,15 @@ export async function streamExportWorkbook<
   ] as (keyof E & string)[];
 
   const pad = (n: number) => String(n).padStart(2, '0');
-  for await (const batch of service.repo.streamKeyset(q.where, {
+  for await (const batch of repo.streamKeyset(q.where, {
     select: selectFields,
     batchSize: resource.export?.batchSize ?? EXPORT_STREAM_BATCH_SIZE,
     withDeleted: q.withDeleted,
   })) {
     for (const entity of batch) {
-      // Ranh giới ORM: trích xuất giá trị từng cột theo tên trường trên thực thể E
-      const rec = entity as unknown as Record<string, unknown>;
       const rowValues: Record<string, unknown> = {};
       for (const col of cols) {
-        const val = rec[col.field];
+        const val = readProp(entity, col.field);
         if (val === null || val === undefined) {
           rowValues[col.field] = '';
         } else if (col.type === 'boolean') {

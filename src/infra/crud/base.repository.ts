@@ -5,21 +5,22 @@ import type {
   SqlEntityManager,
 } from '@mikro-orm/postgresql';
 import {
-  EntityManager,
-  MikroORM,
   RequestContext,
   wrap,
   type AnyEntity,
   type EntityClass,
   type EntityData,
+  type EntityManager,
   type FilterQuery,
+  type FindOneOptions,
+  type FindOneOrFailOptions,
   type FindOptions,
+  type MikroORM,
   type RequiredEntityData,
 } from '@mikro-orm/core';
 import {
-  BaseEntity,
   SOFT_DELETE_FILTER,
-  type SoftDeletableEntity,
+  type BaseEntity,
 } from '@/common/entity/base.entity';
 import { AppError } from '@/common/errors/app.error';
 import { contextOf } from '@/database/entity-registry';
@@ -31,12 +32,12 @@ import {
   IMPORT_CHUNK_SIZE,
 } from './crud.constants';
 import type {
+  ActionContext,
   BulkResult,
-  DeleteOptions,
-  PageOptions,
   PageResult,
-  ReadOptions,
-  WriteOptions,
+  QueryOptions,
+  ReadMethod,
+  RepositoryConfig,
 } from './crud.types';
 
 export const getRepoToken = (entity: EntityClass<AnyEntity>): string =>
@@ -48,9 +49,10 @@ export const InjectRepo = (
 
 export const provideRepo = <E extends BaseEntity>(
   entity: Type<E>,
+  config?: RepositoryConfig,
 ): Provider => ({
   provide: getRepoToken(entity),
-  useFactory: (orm: MikroORM) => new BaseRepository<E>(orm.em, entity),
+  useFactory: (orm: MikroORM) => new BaseRepository<E>(orm.em, entity, config),
   inject: [getMikroORMToken(contextOf(entity))],
 });
 
@@ -60,6 +62,7 @@ export class BaseRepository<E extends BaseEntity> {
   constructor(
     protected readonly rootEm: EntityManager,
     public readonly entityClass: Type<E>,
+    protected readonly config?: RepositoryConfig,
   ) {
     const meta = rootEm.getMetadata().get(entityClass.name);
     this.supportsSoftDelete = 'deletedAt' in meta.properties;
@@ -69,15 +72,11 @@ export class BaseRepository<E extends BaseEntity> {
     return this.rootEm.fork({ clear: true });
   }
 
-  getEm(tx?: EntityManager): EntityManager {
+  protected em(tx?: EntityManager): EntityManager {
     if (tx) return tx;
     return (
       RequestContext.getEntityManager(this.rootEm.name) ?? this.rootEm.fork()
     );
-  }
-
-  protected em(tx?: EntityManager): EntityManager {
-    return this.getEm(tx);
   }
 
   transactional<T>(
@@ -88,12 +87,29 @@ export class BaseRepository<E extends BaseEntity> {
     return this.em().transactional(fn);
   }
 
-  /** Tạo SQL QueryBuilder gắn sẵn vào transaction / RequestContext hiện tại. */
+  /** Ranh giới chuyển đổi điều kiện trên trường cơ sở (id, deletedAt, khóa tự nhiên) sang FilterQuery<E>. */
+  where(cond: Record<string, unknown>): FilterQuery<E> {
+    return cond as unknown as FilterQuery<E>;
+  }
+
+  /** Ranh giới chuyển đổi payload đã xác thực sang dữ liệu thực thể MikroORM. */
+  protected toEntityData(data: object): RequiredEntityData<E> {
+    return data as unknown as RequiredEntityData<E>;
+  }
+
+  byId(id: string): FilterQuery<E> {
+    return this.where({ id });
+  }
+
+  byIds(ids: string[]): FilterQuery<E> {
+    return this.where({ id: { $in: ids } });
+  }
+
   qb<Alias extends string = string>(
     alias?: Alias,
     tx?: EntityManager,
   ): SqlQueryBuilder<E, Alias> {
-    // Ranh giới ORM: thu hẹp EntityManager sang SqlEntityManager khi context chạy trên PostgreSQL
+    // Ranh giới driver: kiểm tra runtime trước khi thu hẹp sang SqlEntityManager của PostgreSQL
     const em = this.em(tx) as unknown as Partial<SqlEntityManager>;
     if (typeof em.createQueryBuilder !== 'function') {
       throw AppError.badRequest('QUERY_BUILDER_REQUIRES_SQL_DRIVER');
@@ -101,7 +117,6 @@ export class BaseRepository<E extends BaseEntity> {
     return em.createQueryBuilder(this.entityClass, alias);
   }
 
-  /** Thực thi câu SQL tham số hoá (`?`), tự động tham gia cùng transaction `tx` nếu có. */
   raw<R = Record<string, unknown>>(
     sql: string,
     params: readonly unknown[] = [],
@@ -113,106 +128,97 @@ export class BaseRepository<E extends BaseEntity> {
       .execute<R[]>(sql, [...params], 'all', em.getTransactionContext());
   }
 
-  byIds(ids: string[]): FilterQuery<E> {
-    // Ranh giới ORM: ánh xạ điều kiện $in trên khóa chính id của BaseEntity sang FilterQuery<E>
-    return { id: { $in: ids } } as unknown as FilterQuery<E>;
-  }
-
-  byId(id: string): FilterQuery<E> {
-    // Ranh giới ORM: ánh xạ khóa chính id của BaseEntity sang FilterQuery<E>
-    return { id } as unknown as FilterQuery<E>;
-  }
-
-  private buildFindOptions(opts?: ReadOptions<E>): FindOptions<E> {
-    const findOpts: FindOptions<E> = {};
-    if (opts?.select?.length) {
-      // Ranh giới ORM: ánh xạ danh sách cột keyof E sang AutoPath của MikroORM
-      findOpts.fields = [...opts.select] as unknown as FindOptions<E>['fields'];
-    }
-    if (opts?.populate) {
-      // Ranh giới ORM: chuyển cấu hình populate động sang PopulateHint của MikroORM
-      findOpts.populate =
-        opts.populate as unknown as FindOptions<E>['populate'];
-    }
-    if (opts?.sort) {
-      findOpts.orderBy = opts.sort as FindOptions<E>['orderBy'];
-    }
-    if (opts?.limit !== undefined) {
-      findOpts.limit = opts.limit;
-    }
-    if (opts?.lean) {
-      findOpts.disableIdentityMap = true;
-    }
+  private findOptions<Opts = FindOptions<E, never, '*', never>>(
+    method?: ReadMethod,
+    opts?: QueryOptions<E>,
+    extra?: { offset?: number },
+  ): Opts {
+    const populate =
+      opts?.populate ?? (method ? this.config?.populate?.[method] : undefined);
+    const raw: Record<string, unknown> = {};
+    if (opts?.select?.length) raw.fields = [...opts.select];
+    if (populate?.length) raw.populate = [...populate];
+    if (opts?.sort) raw.orderBy = opts.sort;
+    if (opts?.limit !== undefined) raw.limit = opts.limit;
+    if (extra?.offset !== undefined) raw.offset = extra.offset;
+    if (opts?.lean) raw.disableIdentityMap = true;
     if (this.supportsSoftDelete && opts?.withDeleted) {
-      findOpts.filters = { [SOFT_DELETE_FILTER]: false };
+      raw.filters = { [SOFT_DELETE_FILTER]: false };
     }
-    return findOpts;
+    // Ranh giới ORM: đóng gói tuỳ chọn đọc động (fields, populate, orderBy, filters) sang FindOptions của MikroORM
+    return raw as unknown as Opts;
   }
 
-  async findById(id: string, opts?: ReadOptions<E>): Promise<E | null> {
-    // Ranh giới ORM: thu hẹp kiểu Loaded<E> của MikroORM về thực thể E
+  findById(id: string, opts?: QueryOptions<E>): Promise<E | null> {
     return this.em(opts?.tx).findOne<E, never, '*', never>(
       this.entityClass,
       this.byId(id),
-      this.buildFindOptions(opts),
-    ) as Promise<E | null>;
+      this.findOptions<FindOneOptions<E, never, '*', never>>('getById', opts),
+    );
   }
 
-  async getById(id: string, opts?: ReadOptions<E>): Promise<E> {
-    const entity = await this.findById(id, opts);
-    if (!entity) throw AppError.notFound('RECORD_NOT_FOUND');
-    return entity;
+  getById(id: string, opts?: QueryOptions<E>): Promise<E> {
+    return this.em(opts?.tx).findOneOrFail<E, never, '*', never>(
+      this.entityClass,
+      this.byId(id),
+      this.findOptions<FindOneOrFailOptions<E, never, '*', never>>(
+        'getById',
+        opts,
+      ),
+    );
   }
 
-  async findOne(
-    where: FilterQuery<E>,
-    opts?: ReadOptions<E>,
-  ): Promise<E | null> {
-    // Ranh giới ORM: thu hẹp kiểu Loaded<E> của MikroORM về thực thể E
+  findOne(where: FilterQuery<E>, opts?: QueryOptions<E>): Promise<E | null> {
     return this.em(opts?.tx).findOne<E, never, '*', never>(
       this.entityClass,
       where,
-      this.buildFindOptions(opts),
-    ) as Promise<E | null>;
+      this.findOptions<FindOneOptions<E, never, '*', never>>('getOne', opts),
+    );
   }
 
-  async list(where: FilterQuery<E> = {}, opts?: ReadOptions<E>): Promise<E[]> {
+  getOne(where: FilterQuery<E>, opts?: QueryOptions<E>): Promise<E> {
+    return this.em(opts?.tx).findOneOrFail<E, never, '*', never>(
+      this.entityClass,
+      where,
+      this.findOptions<FindOneOrFailOptions<E, never, '*', never>>(
+        'getOne',
+        opts,
+      ),
+    );
+  }
+
+  getMany(where: FilterQuery<E> = {}, opts?: QueryOptions<E>): Promise<E[]> {
     const limit = opts?.limit ?? DEFAULT_MANY_LIMIT;
-    // Ranh giới ORM: thu hẹp mảng Loaded<E>[] của MikroORM về E[]
     return this.em(opts?.tx).find<E, never, '*', never>(
       this.entityClass,
       where,
-      this.buildFindOptions({ ...opts, limit }),
-    ) as Promise<E[]>;
+      this.findOptions('getMany', { ...opts, limit }),
+    );
   }
 
-  async paginate(
+  async getPage(
     where: FilterQuery<E> = {},
-    opts?: PageOptions<E>,
+    opts?: QueryOptions<E>,
   ): Promise<PageResult<E>> {
     const page = opts?.page ?? DEFAULT_PAGE;
     const limit = opts?.limit ?? DEFAULT_LIMIT;
     const offset = (page - 1) * limit;
+    const sort = opts?.sort ?? { createdAt: 'desc', id: 'asc' };
     const em = this.em(opts?.tx);
-    const baseOpts = this.buildFindOptions({
-      ...opts,
-      sort: opts?.sort ?? { createdAt: 'desc', id: 'asc' },
-    });
 
     if (opts?.withTotal === false) {
-      const rows = (await em.find<E, never, '*', never>(
+      const rows = await em.find<E, never, '*', never>(
         this.entityClass,
         where,
-        {
-          ...baseOpts,
-          limit: limit + 1,
-          offset,
-        },
-      )) as E[];
+        this.findOptions(
+          'getPage',
+          { ...opts, sort, limit: limit + 1 },
+          { offset },
+        ),
+      );
       const hasNext = rows.length > limit;
-      const data = hasNext ? rows.slice(0, limit) : rows;
       return {
-        data,
+        data: hasNext ? rows.slice(0, limit) : rows,
         total: -1,
         page,
         limit,
@@ -221,17 +227,11 @@ export class BaseRepository<E extends BaseEntity> {
       };
     }
 
-    const [rawData, total] = await em.findAndCount<E, never, '*', never>(
+    const [data, total] = await em.findAndCount<E, never, '*', never>(
       this.entityClass,
       where,
-      {
-        ...baseOpts,
-        limit,
-        offset,
-      },
+      this.findOptions('getPage', { ...opts, sort, limit }, { offset }),
     );
-    const data = rawData as E[];
-
     return {
       data,
       total,
@@ -242,10 +242,7 @@ export class BaseRepository<E extends BaseEntity> {
     };
   }
 
-  async count(
-    where: FilterQuery<E> = {},
-    opts?: ReadOptions<E>,
-  ): Promise<number> {
+  count(where: FilterQuery<E> = {}, opts?: QueryOptions<E>): Promise<number> {
     return this.em(opts?.tx).count(
       this.entityClass,
       where,
@@ -255,28 +252,28 @@ export class BaseRepository<E extends BaseEntity> {
     );
   }
 
-  async exists(where: FilterQuery<E>, opts?: ReadOptions<E>): Promise<boolean> {
+  async exists(
+    where: FilterQuery<E>,
+    opts?: QueryOptions<E>,
+  ): Promise<boolean> {
     return (await this.count(where, opts)) > 0;
   }
 
-  async create(data: RequiredEntityData<E>, opts?: WriteOptions): Promise<E> {
+  async create(data: object, opts?: ActionContext): Promise<E> {
     const em = this.em(opts?.tx);
-    const entity = em.create<E>(this.entityClass, data);
+    const entity = em.create<E>(this.entityClass, this.toEntityData(data));
     await em.persistAndFlush(entity);
     return entity;
   }
 
-  async insertMany(
-    rows: RequiredEntityData<E>[],
-    opts?: WriteOptions & { chunkSize?: number },
-  ): Promise<BulkResult> {
+  async insertMany(rows: object[], opts?: ActionContext): Promise<BulkResult> {
     if (!rows.length) return { count: 0 };
     const chunkSize = opts?.chunkSize ?? IMPORT_CHUNK_SIZE;
 
     return this.transactional(async (tx) => {
       for (let i = 0; i < rows.length; i += chunkSize) {
         const entities = rows.slice(i, i + chunkSize).map((row) =>
-          tx.create<E>(this.entityClass, row, {
+          tx.create<E>(this.entityClass, this.toEntityData(row), {
             managed: false,
             partial: true,
           }),
@@ -288,9 +285,9 @@ export class BaseRepository<E extends BaseEntity> {
   }
 
   async upsertMany(
-    rows: EntityData<E>[],
+    rows: object[],
     conflictFields: (keyof E & string)[],
-    opts?: WriteOptions & { chunkSize?: number },
+    opts?: ActionContext,
   ): Promise<BulkResult> {
     if (!rows.length) return { count: 0 };
     const chunkSize = opts?.chunkSize ?? IMPORT_CHUNK_SIZE;
@@ -298,7 +295,7 @@ export class BaseRepository<E extends BaseEntity> {
     return this.transactional(async (tx) => {
       for (let i = 0; i < rows.length; i += chunkSize) {
         const entities = rows.slice(i, i + chunkSize).map((row) =>
-          tx.create<E>(this.entityClass, row as RequiredEntityData<E>, {
+          tx.create<E>(this.entityClass, this.toEntityData(row), {
             managed: false,
             partial: true,
           }),
@@ -307,8 +304,7 @@ export class BaseRepository<E extends BaseEntity> {
           batchSize: chunkSize,
           onConflictFields: conflictFields,
           onConflictAction: 'merge',
-          // Ranh giới ORM: giữ nguyên khóa chính id và mốc createdAt của bản ghi gốc khi merge theo natural key
-          onConflictExcludeFields: ['id', 'createdAt'] as unknown as never[],
+          onConflictExcludeFields: ['id', 'createdAt'] as never[],
         });
       }
       return { count: rows.length };
@@ -317,52 +313,41 @@ export class BaseRepository<E extends BaseEntity> {
 
   async updateOne(
     where: FilterQuery<E>,
-    data: EntityData<E>,
-    opts?: WriteOptions,
-  ): Promise<E | null> {
+    data: object,
+    opts?: ActionContext,
+  ): Promise<E> {
     const em = this.em(opts?.tx);
-    const entity = (await em.findOne<E, never, '*', never>(
+    const entity = await em.findOneOrFail<E, never, '*', never>(
       this.entityClass,
       where,
-    )) as E | null;
-    if (!entity) return null;
-
-    // Ranh giới ORM: gán các trường cập nhật đã qua allowlist DTO vào wrapped entity của MikroORM
-    wrap(entity).assign(
-      data as unknown as Parameters<ReturnType<typeof wrap<E>>['assign']>[0],
-      { onlyProperties: true },
     );
+    wrap(entity).assign(this.toEntityData(data) as never, {
+      onlyProperties: true,
+    });
     await em.flush();
     return entity;
   }
 
-  async updateById(
-    id: string,
-    data: EntityData<E>,
-    opts?: WriteOptions,
-  ): Promise<E | null> {
+  updateById(id: string, data: object, opts?: ActionContext): Promise<E> {
     return this.updateOne(this.byId(id), data, opts);
   }
 
   async updateMany(
     where: FilterQuery<E>,
-    data: EntityData<E>,
-    opts?: WriteOptions,
+    data: object,
+    opts?: ActionContext,
   ): Promise<BulkResult> {
     const count = await this.em(opts?.tx).nativeUpdate(
       this.entityClass,
       where,
-      {
-        ...data,
-        updatedAt: new Date(),
-      } as EntityData<E>,
+      this.toEntityData({ ...data, updatedAt: new Date() }) as EntityData<E>,
     );
     return { count };
   }
 
   async deleteMany(
     where: FilterQuery<E>,
-    opts?: DeleteOptions,
+    opts?: ActionContext,
   ): Promise<BulkResult> {
     const em = this.em(opts?.tx);
     if (this.supportsSoftDelete && !opts?.hard) {
@@ -370,52 +355,42 @@ export class BaseRepository<E extends BaseEntity> {
       const count = await em.nativeUpdate(
         this.entityClass,
         where,
-        // Ranh giới ORM: cập nhật deletedAt nguyên tử cho thực thể kế thừa SoftDeletableEntity
-        {
-          deletedAt: now,
-          updatedAt: now,
-        } as unknown as EntityData<E>,
+        this.toEntityData({ deletedAt: now, updatedAt: now }) as EntityData<E>,
       );
       return { count };
     }
-
     const count = await em.nativeDelete(this.entityClass, where);
     return { count };
   }
 
-  async deleteOne(
-    where: FilterQuery<E>,
-    opts?: DeleteOptions,
-  ): Promise<boolean> {
+  async deleteOne(where: FilterQuery<E>, opts?: ActionContext): Promise<void> {
     const { count } = await this.deleteMany(where, opts);
-    return count > 0;
+    if (count === 0) throw AppError.notFound('RECORD_NOT_FOUND');
   }
 
-  async deleteById(id: string, opts?: DeleteOptions): Promise<boolean> {
+  deleteById(id: string, opts?: ActionContext): Promise<void> {
     return this.deleteOne(this.byId(id), opts);
   }
 
-  async restore(id: string, opts?: WriteOptions): Promise<E | null> {
-    if (!this.supportsSoftDelete) return null;
+  async restore(id: string, opts?: ActionContext): Promise<E> {
+    if (!this.supportsSoftDelete) throw AppError.notFound('RECORD_NOT_FOUND');
     const em = this.em(opts?.tx);
     const count = await em.nativeUpdate(
       this.entityClass,
-      // Ranh giới ORM: lọc bản ghi đã xoá mềm (deletedAt != null) trên generic E
-      { id, deletedAt: { $ne: null } } as unknown as FilterQuery<E>,
-      // Ranh giới ORM: đặt lại deletedAt = null trên thực thể SoftDeletableEntity
-      {
+      this.where({ id, deletedAt: { $ne: null } }),
+      this.toEntityData({
         deletedAt: null,
         updatedAt: new Date(),
-      } as unknown as EntityData<E>,
+      }) as EntityData<E>,
       { filters: { [SOFT_DELETE_FILTER]: false } },
     );
-    if (count === 0) return null;
-    return em.findOne(this.entityClass, this.byId(id)) as Promise<E | null>;
+    if (count === 0) throw AppError.notFound('RECORD_NOT_FOUND');
+    return this.getById(id, opts);
   }
 
   async *streamKeyset(
     where: FilterQuery<E> = {},
-    opts?: Omit<ReadOptions<E>, 'sort' | 'limit'> & { batchSize?: number },
+    opts?: Omit<QueryOptions<E>, 'sort' | 'limit'> & { batchSize?: number },
   ): AsyncGenerator<E[], void, unknown> {
     const batchSize = opts?.batchSize ?? EXPORT_STREAM_BATCH_SIZE;
     const em = opts?.tx ?? this.fork();
@@ -423,21 +398,18 @@ export class BaseRepository<E extends BaseEntity> {
 
     while (true) {
       const batchWhere = cursorId
-        ? // Ranh giới ORM: điều kiện phân trang keyset id > cursorId trên generic E
-          ({
-            $and: [where, { id: { $gt: cursorId } }],
-          } as unknown as FilterQuery<E>)
+        ? this.where({ $and: [where, { id: { $gt: cursorId } }] })
         : where;
-      const batch = (await em.find<E, never, '*', never>(
+      const batch = await em.find<E, never, '*', never>(
         this.entityClass,
         batchWhere,
-        this.buildFindOptions({
+        this.findOptions(undefined, {
           ...opts,
           sort: { id: 'asc' },
           limit: batchSize,
           lean: true,
         }),
-      )) as E[];
+      );
       if (!batch.length) break;
       yield batch;
       const last = batch[batch.length - 1];
@@ -446,5 +418,3 @@ export class BaseRepository<E extends BaseEntity> {
     }
   }
 }
-
-export type SoftDeleteEntityConstraint = SoftDeletableEntity;

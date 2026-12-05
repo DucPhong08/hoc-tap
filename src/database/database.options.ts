@@ -1,6 +1,7 @@
 import type { AnyEntity, EntityClass, Options } from '@mikro-orm/core';
 import { MongoDriver } from '@mikro-orm/mongodb';
 import { PostgreSqlDriver } from '@mikro-orm/postgresql';
+import { AppError } from '@/common/errors/app.error';
 import { bool, isProd, num, required, str } from '@/config/env';
 import { DB_CONTEXTS, type DbContext } from './database.constants';
 import { entitiesOf } from './entity-registry';
@@ -60,6 +61,7 @@ export function databaseOptions(name: DbContext): Options {
   const shared: Partial<Options> = {
     entities: ctx.entities,
     debug: bool(`${prefix}DEBUG`) ?? !isProd(),
+    findOneOrFailHandler: () => AppError.notFound('RECORD_NOT_FOUND'),
     discovery: {
       disableDynamicFileAccess: true,
       onMetadata(meta) {

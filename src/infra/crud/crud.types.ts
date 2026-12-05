@@ -1,23 +1,29 @@
 import type { Type } from '@nestjs/common';
-import type { EntityManager, FilterQuery } from '@mikro-orm/core';
+import type { EntityManager } from '@mikro-orm/core';
 import type { BaseEntity } from '@/common/entity/base.entity';
 import type { Role } from '@/common/constants/role.constant';
 import type { IAuthUser } from '@/common/interfaces/auth-user.interface';
 
-export type CrudRouteName =
-  | 'list'
-  | 'many'
+export type RouteName =
+  | 'getPage'
+  | 'getMany'
+  | 'getOne'
   | 'getById'
   | 'create'
   | 'updateById'
   | 'updateOne'
-  | 'bulkUpdate'
+  | 'updateMany'
   | 'deleteById'
   | 'deleteOne'
-  | 'bulkDelete'
+  | 'deleteMany'
   | 'restore';
 
-export type SortOrder = 'asc' | 'desc' | 1 | -1;
+export type ReadMethod = 'getById' | 'getOne' | 'getMany' | 'getPage';
+export type SortOrder = 'asc' | 'desc';
+
+export interface RepositoryConfig {
+  populate?: Partial<Record<ReadMethod, readonly string[]>>;
+}
 
 export interface AccessPolicy {
   read?: 'public' | Role[];
@@ -62,39 +68,56 @@ export interface ColumnDef {
 export type ImportCommitMode = 'all-or-nothing' | 'partial';
 export type ImportConflictStrategy = 'upsert' | 'skip' | 'error';
 
-export type ImportRowStatus =
-  | 'VALID'
-  | 'INVALID'
-  | 'DUPLICATE_IN_FILE'
-  | 'EXISTS_WILL_UPDATE'
-  | 'EXISTS_WILL_SKIP';
-
-export interface ImportRowError {
+export interface RowIssue {
+  rowIndex?: number;
   field?: string;
   code: string;
   message: string;
 }
 
-export interface ImportRowReport<C = Record<string, unknown>> {
-  rowNumber: number;
-  status: ImportRowStatus;
-  raw: Record<string, unknown>;
-  normalized?: C;
-  errors: ImportRowError[];
-}
-
-export interface ImportSummary {
-  total: number;
-  valid: number;
-  invalid: number;
-  willCreate: number;
-  willUpdate: number;
-  willSkip: number;
-}
+export type ImportRow<C = Record<string, unknown>> =
+  | {
+      rowNumber: number;
+      status: 'VALID';
+      raw: Record<string, unknown>;
+      data: C;
+    }
+  | {
+      rowNumber: number;
+      status: 'EXISTS_WILL_UPDATE';
+      raw: Record<string, unknown>;
+      data: C;
+      existingId: string;
+    }
+  | {
+      rowNumber: number;
+      status: 'EXISTS_WILL_SKIP';
+      raw: Record<string, unknown>;
+      data: C;
+    }
+  | {
+      rowNumber: number;
+      status: 'DUPLICATE_IN_FILE';
+      raw: Record<string, unknown>;
+      errors: RowIssue[];
+    }
+  | {
+      rowNumber: number;
+      status: 'INVALID';
+      raw: Record<string, unknown>;
+      errors: RowIssue[];
+    };
 
 export interface ImportValidationResult<C = Record<string, unknown>> {
-  rows: ImportRowReport<C>[];
-  summary: ImportSummary;
+  rows: ImportRow<C>[];
+  summary: {
+    total: number;
+    valid: number;
+    invalid: number;
+    willCreate: number;
+    willUpdate: number;
+    willSkip: number;
+  };
 }
 
 export interface ImportCommitResult {
@@ -111,13 +134,6 @@ export interface ImportContext<E extends BaseEntity> {
   mode: ImportCommitMode;
 }
 
-export interface RowValidationIssue {
-  rowIndex: number;
-  field?: string;
-  code: string;
-  message: string;
-}
-
 export interface ImportPolicy<E extends BaseEntity, C = Partial<E>> {
   enabled?: boolean;
   mode?: ImportCommitMode;
@@ -126,7 +142,7 @@ export interface ImportPolicy<E extends BaseEntity, C = Partial<E>> {
   validateBatch?: (
     rows: C[],
     ctx: ImportContext<E>,
-  ) => Promise<RowValidationIssue[]> | RowValidationIssue[];
+  ) => Promise<RowIssue[]> | RowIssue[];
   beforeSave?: (
     rows: C[],
     ctx: ImportContext<E>,
@@ -147,20 +163,21 @@ export interface ResourceDefinition<
   E extends BaseEntity,
   C extends object = Partial<E>,
   U extends object = Partial<E>,
+  Q extends object = Record<string, unknown>,
 > {
   entity: Type<E>;
   path: string;
   dto?: {
     create?: Type<C>;
     update?: Type<U>;
+    condition?: Type<Q>;
   };
-  /** Tự động suy luận từ `entity extends SoftDeletableEntity` nếu không truyền. */
   softDelete?: boolean;
-  /** Mặc định tất cả các nhóm quyền đều khoá `[Role.ADMIN]`. */
+  populate?: RepositoryConfig['populate'];
   access?: AccessPolicy;
   routes?: {
-    only?: readonly CrudRouteName[];
-    except?: readonly CrudRouteName[];
+    only?: readonly RouteName[];
+    except?: readonly RouteName[];
   };
   query?: QueryPolicy<E>;
   columns?: Partial<Record<keyof E & string, ColumnDef>>;
@@ -181,31 +198,20 @@ export interface BulkResult {
   count: number;
 }
 
-export interface ServiceContext {
-  tx?: EntityManager;
+export interface ActionContext {
   user?: IAuthUser;
-}
-
-export interface WriteOptions {
   tx?: EntityManager;
-}
-
-export interface DeleteOptions extends ServiceContext {
   hard?: boolean;
+  chunkSize?: number;
 }
 
-export interface ReadOptions<E extends BaseEntity> extends ServiceContext {
+export interface QueryOptions<E extends BaseEntity> extends ActionContext {
   select?: readonly (keyof E & string)[];
   populate?: readonly string[];
   sort?: Record<string, SortOrder>;
   limit?: number;
+  page?: number;
+  withTotal?: boolean;
   withDeleted?: boolean;
   lean?: boolean;
 }
-
-export interface PageOptions<E extends BaseEntity> extends ReadOptions<E> {
-  page?: number;
-  withTotal?: boolean;
-}
-
-export type Where<E extends BaseEntity> = FilterQuery<E>;

@@ -6,7 +6,7 @@ import {
   BaseRepository,
   CrudService,
   InjectRepo,
-  type ServiceContext,
+  type ActionContext,
 } from '@/infra/crud';
 import type { CreateUserDto } from '../dto/create-user.dto';
 import type { UpdateProfileDto, UpdateUserDto } from '../dto/update-user.dto';
@@ -32,7 +32,7 @@ export class UserService extends CrudService<
 
   override async create(
     dto: CreateUserDto,
-    ctx?: ServiceContext,
+    ctx?: ActionContext,
   ): Promise<User> {
     const password = await this.hash(dto.password);
     return super.create({ ...dto, password }, ctx);
@@ -41,7 +41,7 @@ export class UserService extends CrudService<
   override async updateById(
     id: string,
     dto: UpdateUserDto,
-    ctx?: ServiceContext,
+    ctx?: ActionContext,
   ): Promise<User> {
     const next = dto.password
       ? { ...dto, password: await this.hash(dto.password) }
@@ -51,23 +51,5 @@ export class UserService extends CrudService<
 
   updateProfile(userId: string, dto: UpdateProfileDto): Promise<User> {
     return this.updateById(userId, dto);
-  }
-
-  override async beforeImportSave(
-    rows: CreateUserDto[],
-  ): Promise<Partial<User>[]> {
-    const out: Partial<User>[] = [];
-    const batchSize = 32;
-    for (let i = 0; i < rows.length; i += batchSize) {
-      const slice = rows.slice(i, i + batchSize);
-      const hashed = await Promise.all(
-        slice.map(async (row) => ({
-          ...row,
-          password: await this.hash(row.password),
-        })),
-      );
-      out.push(...hashed);
-    }
-    return out;
   }
 }

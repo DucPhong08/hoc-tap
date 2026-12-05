@@ -1,8 +1,28 @@
+import * as bcrypt from 'bcrypt';
 import { Role } from '@/common/constants/role.constant';
+import { num } from '@/config/env';
 import { defineResource } from '@/infra/crud';
 import { CreateUserDto } from './dto/create-user.dto';
 import { UpdateUserDto } from './dto/update-user.dto';
 import { User } from './entities/user.entity';
+
+async function hashImportedUsers(
+  rows: CreateUserDto[],
+): Promise<Partial<User>[]> {
+  const rounds = num('BCRYPT_ROUNDS') ?? 10;
+  const out: Partial<User>[] = [];
+  const batchSize = 32;
+  for (let i = 0; i < rows.length; i += batchSize) {
+    const hashed = await Promise.all(
+      rows.slice(i, i + batchSize).map(async (row) => ({
+        ...row,
+        password: await bcrypt.hash(row.password, rounds),
+      })),
+    );
+    out.push(...hashed);
+  }
+  return out;
+}
 
 export const UserResource = defineResource({
   entity: User,
@@ -12,7 +32,7 @@ export const UserResource = defineResource({
     update: UpdateUserDto,
   },
   routes: {
-    except: ['updateOne', 'deleteOne'],
+    except: ['getOne', 'updateOne', 'deleteOne'],
   },
   query: {
     filterable: ['email', 'role', 'isActive', 'provider', 'createdAt'],
@@ -81,6 +101,7 @@ export const UserResource = defineResource({
   },
   import: {
     enabled: true,
+    beforeSave: hashImportedUsers,
   },
   export: {
     enabled: true,

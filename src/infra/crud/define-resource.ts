@@ -1,21 +1,26 @@
-import { BaseEntity, SoftDeletableEntity } from '@/common/entity/base.entity';
+import {
+  SoftDeletableEntity,
+  type BaseEntity,
+} from '@/common/entity/base.entity';
 import type { ResourceDefinition } from './crud.types';
 
 export function defineResource<
   E extends BaseEntity,
   C extends object = Partial<E>,
   U extends object = Partial<E>,
->(definition: ResourceDefinition<E, C, U>): ResourceDefinition<E, C, U> {
-  const isSoftEntity =
-    definition.entity.prototype instanceof SoftDeletableEntity;
-  if (definition.softDelete && !isSoftEntity) {
+  Q extends object = Record<string, unknown>,
+>(config: ResourceDefinition<E, C, U, Q>): ResourceDefinition<E, C, U, Q> {
+  const inheritsSoftDelete =
+    config.entity.prototype instanceof SoftDeletableEntity;
+
+  if (config.softDelete && !inheritsSoftDelete) {
     throw new Error(
-      `Resource "${definition.path}": softDelete=true requires entity ${definition.entity.name} to extend SoftDeletableEntity`,
+      `Resource "${config.path}" (${config.entity.name}) cấu hình softDelete: true nhưng Entity không kế thừa SoftDeletableEntity.`,
     );
   }
 
-  return Object.freeze({
-    ...definition,
-    softDelete: definition.softDelete ?? isSoftEntity,
-  });
+  return {
+    ...config,
+    softDelete: config.softDelete ?? inheritsSoftDelete,
+  };
 }

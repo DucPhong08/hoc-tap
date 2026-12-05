@@ -38,7 +38,6 @@ import { Authorize } from '@/common/decorators/authorize.decorator';
 import { Public } from '@/common/decorators/public.decorator';
 import { ReqUser } from '@/common/decorators/request-user.decorator';
 import { DeleteManyByIdsDto } from '@/common/dto/delete-many-by-ids.dto';
-import { PaginatedResponseDto } from '@/common/dto/pagination.dto';
 import type { BaseEntity } from '@/common/entity/base.entity';
 import { Role } from '@/common/constants/role.constant';
 import type { IAuthUser } from '@/common/interfaces/auth-user.interface';
@@ -46,13 +45,13 @@ import { AuditAction } from '@/modules/audit-logs/enums/audit-action.enum';
 import { CrudService } from './crud.service';
 import type {
   BulkResult,
-  CrudRouteName,
   ImportCommitMode,
   ImportCommitResult,
   ImportConflictStrategy,
   ImportValidationResult,
   PageResult,
   ResourceDefinition,
+  RouteName,
 } from './crud.types';
 import {
   buildImportErrorWorkbook,
@@ -65,7 +64,7 @@ import {
 } from './data-exchange';
 import { parseQuery } from './query-parser';
 
-class UnconfiguredDto {}
+class EmptyDto {}
 
 export interface UploadedBinaryFile {
   buffer: Buffer;
@@ -88,14 +87,15 @@ export class ImportRequestDto {
   mode?: ImportCommitMode;
 }
 
-const ROUTES: readonly CrudRouteName[] = [
-  'list',
-  'many',
+const ROUTES: readonly RouteName[] = [
+  'getPage',
+  'getMany',
+  'getOne',
   'create',
   'updateOne',
-  'bulkUpdate',
+  'updateMany',
   'deleteOne',
-  'bulkDelete',
+  'deleteMany',
   'restore',
   'getById',
   'updateById',
@@ -117,67 +117,12 @@ const EXCHANGE_ROUTES: readonly ExchangeRouteName[] = [
   'exportXlsx',
 ];
 
-const READ_ROUTES = new Set<CrudRouteName>(['list', 'many', 'getById']);
-
-export interface ICrudController<
-  E extends BaseEntity,
-  C extends object = Partial<E>,
-  U extends object = Partial<E>,
-> {
-  list?(
-    user: IAuthUser | undefined,
-    rawQuery: Record<string, unknown>,
-  ): Promise<PageResult<E>>;
-  many?(
-    user: IAuthUser | undefined,
-    rawQuery: Record<string, unknown>,
-  ): Promise<E[]>;
-  getById?(
-    user: IAuthUser | undefined,
-    id: string,
-    rawQuery: Record<string, unknown>,
-  ): Promise<E>;
-  create?(user: IAuthUser, body: C): Promise<E>;
-  updateOne?(
-    user: IAuthUser,
-    rawQuery: Record<string, unknown>,
-    body: U,
-  ): Promise<E>;
-  bulkUpdate?(
-    user: IAuthUser,
-    body: { ids: string[]; data: U },
-  ): Promise<BulkResult>;
-  updateById?(user: IAuthUser, id: string, body: U): Promise<E>;
-  deleteOne?(user: IAuthUser, rawQuery: Record<string, unknown>): Promise<void>;
-  bulkDelete?(user: IAuthUser, body: DeleteManyByIdsDto): Promise<BulkResult>;
-  deleteById?(user: IAuthUser, id: string): Promise<void>;
-  restore?(user: IAuthUser, id: string): Promise<E>;
-  importTemplate?(res: Response): Promise<void>;
-  importValidate?(
-    user: IAuthUser,
-    file: UploadedBinaryFile | undefined,
-    body: ImportRequestDto,
-    rawQuery: Record<string, unknown>,
-  ): Promise<ImportValidationResult<C>>;
-  importErrors?(
-    user: IAuthUser,
-    file: UploadedBinaryFile | undefined,
-    body: ImportRequestDto,
-    rawQuery: Record<string, unknown>,
-    res: Response,
-  ): Promise<void>;
-  importCommit?(
-    user: IAuthUser,
-    file: UploadedBinaryFile | undefined,
-    body: ImportRequestDto,
-    rawQuery: Record<string, unknown>,
-  ): Promise<ImportCommitResult>;
-  exportXlsx?(
-    user: IAuthUser | undefined,
-    rawQuery: Record<string, unknown>,
-    res: Response,
-  ): Promise<void>;
-}
+const READ_ROUTES = new Set<RouteName>([
+  'getPage',
+  'getMany',
+  'getOne',
+  'getById',
+]);
 
 function toImportPayload(
   file: UploadedBinaryFile | undefined,
@@ -204,9 +149,12 @@ export function CrudController<
   E extends BaseEntity,
   C extends object = Partial<E>,
   U extends object = Partial<E>,
->(resource: ResourceDefinition<E, C, U>): Type<ICrudController<E, C, U>> {
-  const CreateDto = (resource.dto?.create ?? UnconfiguredDto) as Type<C>;
-  const UpdateDto = (resource.dto?.update ?? UnconfiguredDto) as Type<U>;
+  Q extends object = Record<string, unknown>,
+>(
+  resource: ResourceDefinition<E, C, U, Q>,
+): Type<{ readonly service: CrudService<E, C, U> }> {
+  const CreateDto = (resource.dto?.create ?? EmptyDto) as Type<C>;
+  const UpdateDto = (resource.dto?.update ?? EmptyDto) as Type<U>;
 
   class BulkUpdateDto {
     @IsArray()
@@ -224,24 +172,32 @@ export function CrudController<
   });
 
   @ApiTags(resource.path)
-  @ApiExtraModels(resource.entity, PaginatedResponseDto)
-  class CrudControllerHost implements ICrudController<E, C, U> {
-    constructor(protected readonly service: CrudService<E, C, U>) {}
+  @ApiExtraModels(resource.entity)
+  class CrudControllerHost {
+    constructor(public readonly service: CrudService<E, C, U>) {}
 
-    list(
+    getPage(
       @ReqUser() user: IAuthUser | undefined,
       @Query() rawQuery: Record<string, unknown>,
     ): Promise<PageResult<E>> {
       const q = parseQuery(rawQuery, resource, user);
-      return this.service.list(q.where, q);
+      return this.service.getPage(q.where, q);
     }
 
-    many(
+    getMany(
       @ReqUser() user: IAuthUser | undefined,
       @Query() rawQuery: Record<string, unknown>,
     ): Promise<E[]> {
       const q = parseQuery(rawQuery, resource, user);
-      return this.service.many(q.where, q);
+      return this.service.getMany(q.where, q);
+    }
+
+    getOne(
+      @ReqUser() user: IAuthUser | undefined,
+      @Query() rawQuery: Record<string, unknown>,
+    ): Promise<E> {
+      const q = parseQuery(rawQuery, resource, user);
+      return this.service.getOne(q.where, { withDeleted: q.withDeleted });
     }
 
     async importTemplate(@Res() res: Response): Promise<void> {
@@ -259,7 +215,7 @@ export function CrudController<
       return validateImport(
         toImportPayload(file, body, rawQuery),
         resource,
-        this.service,
+        this.service.repo,
         user,
       );
     }
@@ -268,13 +224,12 @@ export function CrudController<
       @ReqUser() user: IAuthUser,
       @UploadedFile() file: UploadedBinaryFile | undefined,
       @Body() body: ImportRequestDto,
-      @Query() rawQuery: Record<string, unknown>,
       @Res() res: Response,
     ): Promise<void> {
       const buf = await buildImportErrorWorkbook(
-        toImportPayload(file, body, rawQuery),
+        toImportPayload(file, body, undefined),
         resource,
-        this.service,
+        this.service.repo,
         user,
       );
       setWorkbookHeaders(res, `loi-nhap-${resource.path}.xlsx`, buf.length);
@@ -290,7 +245,7 @@ export function CrudController<
       return commitImport(
         toImportPayload(file, body, rawQuery),
         resource,
-        this.service,
+        this.service.repo,
         user,
       );
     }
@@ -300,7 +255,13 @@ export function CrudController<
       @Query() rawQuery: Record<string, unknown>,
       @Res() res: Response,
     ): Promise<void> {
-      return streamExportWorkbook(res, rawQuery, resource, this.service, user);
+      return streamExportWorkbook({
+        res,
+        rawQuery,
+        resource,
+        repo: this.service.repo,
+        user,
+      });
     }
 
     create(@ReqUser() user: IAuthUser, @Body() body: C): Promise<E> {
@@ -316,11 +277,15 @@ export function CrudController<
       return this.service.updateOne(q.where, body, { user });
     }
 
-    bulkUpdate(
+    updateMany(
       @ReqUser() user: IAuthUser,
       @Body() body: { ids: string[]; data: U },
     ): Promise<BulkResult> {
-      return this.service.bulkUpdate(body.ids, body.data, { user });
+      return this.service.updateMany(
+        this.service.repo.byIds(body.ids),
+        body.data,
+        { user },
+      );
     }
 
     deleteOne(
@@ -331,11 +296,13 @@ export function CrudController<
       return this.service.deleteOne(q.where, { user });
     }
 
-    bulkDelete(
+    deleteMany(
       @ReqUser() user: IAuthUser,
       @Body() body: DeleteManyByIdsDto,
     ): Promise<BulkResult> {
-      return this.service.bulkDelete(body.ids, { user });
+      return this.service.deleteMany(this.service.repo.byIds(body.ids), {
+        user,
+      });
     }
 
     restore(@ReqUser() user: IAuthUser, @Param('id') id: string): Promise<E> {
@@ -368,19 +335,27 @@ export function CrudController<
   }
 
   Object.defineProperty(CrudControllerHost, 'name', {
-    value: `${resource.entity.name}CrudController`,
+    value: `${resource.entity.name}BaseController`,
   });
 
-  // Ranh giới framework: thao tác động trên prototype của mixin controller để gắn decorator và xoá route bị tắt
-  const proto = CrudControllerHost.prototype as unknown as Record<
-    string,
-    unknown
-  >;
+  const proto: object = CrudControllerHost.prototype;
   const entityRef = { $ref: getSchemaPath(resource.entity) };
   const countSchema = {
     type: 'object',
     required: ['count'],
     properties: { count: { type: 'integer' } },
+  };
+  const pageSchema = {
+    type: 'object',
+    required: ['data', 'total', 'page', 'limit', 'totalPages', 'hasNext'],
+    properties: {
+      data: { type: 'array', items: entityRef },
+      total: { type: 'integer' },
+      page: { type: 'integer' },
+      limit: { type: 'integer' },
+      totalPages: { type: 'integer' },
+      hasNext: { type: 'boolean' },
+    },
   };
   const okEnvelope = (data: Record<string, unknown>, status = HttpStatus.OK) =>
     ApiResponse({
@@ -392,7 +367,6 @@ export function CrudController<
       },
     });
 
-  // 1. Gắn các route Import / Export tĩnh TRƯỚC nhóm /:id để Express không nuốt đường dẫn
   const importEnabled = Boolean(resource.import?.enabled);
   const exportEnabled = Boolean(resource.export?.enabled);
   const uploadInterceptor = UseInterceptors(
@@ -402,11 +376,11 @@ export function CrudController<
   for (const exRoute of EXCHANGE_ROUTES) {
     const isExport = exRoute === 'exportXlsx';
     if (!(isExport ? exportEnabled : importEnabled)) {
-      delete proto[exRoute];
+      Reflect.deleteProperty(proto, exRoute);
       continue;
     }
 
-    const desc = Object.getOwnPropertyDescriptor(proto, exRoute);
+    const desc = Reflect.getOwnPropertyDescriptor(proto, exRoute);
     if (!desc) continue;
 
     let decorators: MethodDecorator[];
@@ -426,7 +400,7 @@ export function CrudController<
         ];
         break;
       case 'importErrors':
-        paramTypes = [Object, Object, ImportRequestDto, Object, Object];
+        paramTypes = [Object, Object, ImportRequestDto, Object];
         decorators = [
           Post('import/errors.xlsx'),
           HttpCode(HttpStatus.OK),
@@ -472,23 +446,24 @@ export function CrudController<
     for (const dec of decorators) dec(proto, exRoute, desc);
   }
 
-  // 2. Gắn các route CRUD chuẩn
   for (const route of ROUTES) {
     const enabled =
       route === 'restore' && !resource.softDelete
         ? false
-        : resource.routes?.only
-          ? resource.routes.only.includes(route)
-          : resource.routes?.except
-            ? !resource.routes.except.includes(route)
-            : true;
+        : route === 'getOne' && !resource.routes?.only?.includes('getOne')
+          ? false
+          : resource.routes?.only
+            ? resource.routes.only.includes(route)
+            : resource.routes?.except
+              ? !resource.routes.except.includes(route)
+              : true;
 
     if (!enabled) {
-      delete proto[route];
+      Reflect.deleteProperty(proto, route);
       continue;
     }
 
-    const desc = Object.getOwnPropertyDescriptor(proto, route);
+    const desc = Reflect.getOwnPropertyDescriptor(proto, route);
     if (!desc) continue;
 
     let decorators: MethodDecorator[];
@@ -496,25 +471,20 @@ export function CrudController<
     let audit: AuditAction | undefined;
 
     switch (route) {
-      case 'list':
-        decorators = [
-          Get(),
-          okEnvelope({
-            allOf: [
-              { $ref: getSchemaPath(PaginatedResponseDto) },
-              {
-                type: 'object',
-                required: ['data'],
-                properties: { data: { type: 'array', items: entityRef } },
-              },
-            ],
-          }),
-        ];
+      case 'getPage':
+        decorators = [Get(), okEnvelope(pageSchema)];
         break;
-      case 'many':
+      case 'getMany':
         decorators = [
           Get('many'),
           okEnvelope({ type: 'array', items: entityRef }),
+        ];
+        break;
+      case 'getOne':
+        decorators = [
+          Get('one'),
+          okEnvelope(entityRef),
+          ApiResponse({ status: HttpStatus.NOT_FOUND }),
         ];
         break;
       case 'create':
@@ -535,7 +505,7 @@ export function CrudController<
           okEnvelope(entityRef),
         ];
         break;
-      case 'bulkUpdate':
+      case 'updateMany':
         paramTypes = [Object, BulkUpdateDto];
         audit = AuditAction.UPDATE;
         decorators = [
@@ -552,7 +522,7 @@ export function CrudController<
           ApiResponse({ status: HttpStatus.NO_CONTENT }),
         ];
         break;
-      case 'bulkDelete':
+      case 'deleteMany':
         paramTypes = [Object, DeleteManyByIdsDto];
         audit = AuditAction.DELETE;
         decorators = [

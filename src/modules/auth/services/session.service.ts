@@ -172,11 +172,11 @@ export class SessionService {
   }
 
   async revoke(sessionId: string): Promise<boolean> {
-    const updated = await this.repo.updateById(sessionId, {
+    const { count } = await this.repo.updateMany(this.repo.byId(sessionId), {
       isRevoked: true,
       revokedAt: new Date(),
     });
-    return Boolean(updated);
+    return count > 0;
   }
 
   async revokeAll(userId: string, exceptSessionId?: string): Promise<number> {

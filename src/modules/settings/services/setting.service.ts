@@ -51,7 +51,9 @@ export class SettingService {
       normalized = instance as Record<string, unknown>;
     }
 
-    const updated = await this.repo.updateOne({ key }, { value: normalized });
-    return updated ?? this.repo.create({ key, value: normalized });
+    const existing = await this.repo.findOne({ key });
+    return existing
+      ? this.repo.updateById(existing.id, { value: normalized })
+      : this.repo.create({ key, value: normalized });
   }
 }

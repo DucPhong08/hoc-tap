@@ -5,7 +5,7 @@ export const AuditLogResource = defineResource({
   entity: AuditLog,
   path: 'audit-logs',
   routes: {
-    only: ['list', 'many', 'getById'],
+    only: ['getPage', 'getMany', 'getById'],
   },
   query: {
     filterable: [

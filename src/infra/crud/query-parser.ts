@@ -8,10 +8,10 @@ import {
   DEFAULT_LIMIT,
   DEFAULT_MAX_LIMIT,
   DEFAULT_PAGE,
-  DEFAULT_SORT_DIRECTION,
   DEFAULT_SORT_FIELD,
+  DEFAULT_SORT_ORDER,
 } from './crud.constants';
-import type { ResourceDefinition } from './crud.types';
+import type { ResourceDefinition, SortOrder } from './crud.types';
 
 export const FILTER_OPS = [
   'eq',
@@ -36,7 +36,7 @@ const BRACKET_RE = /^filter\[([^\]]+)\](?:\[([^\]]+)\])?$/;
 
 export interface ParsedQuery<E extends BaseEntity> {
   where: FilterQuery<E>;
-  sort: Record<string, 'asc' | 'desc'>;
+  sort: Record<string, SortOrder>;
   page: number;
   limit: number;
   withTotal: boolean;
@@ -47,13 +47,180 @@ export function escapeLike(raw: string): string {
   return raw.replace(/[\\%_]/g, (ch) => `\\${ch}`);
 }
 
+function asText(raw: unknown, field: string): string {
+  if (
+    typeof raw === 'string' ||
+    typeof raw === 'number' ||
+    typeof raw === 'boolean'
+  ) {
+    return String(raw);
+  }
+  throw AppError.badRequest('VALIDATION_ERROR', [
+    { field, code: 'INVALID_SCALAR', message: `${field} phải là giá trị đơn` },
+  ]);
+}
+
+function asScalar(
+  raw: unknown,
+  field: string,
+): string | number | boolean | null {
+  if (raw === null || typeof raw === 'number' || typeof raw === 'boolean') {
+    return raw;
+  }
+  const str = asText(raw, field);
+  if (str === 'true') return true;
+  if (str === 'false') return false;
+  if (str === 'null') return null;
+  if (/^-?\d+(\.\d+)?$/.test(str) && !/^0\d+/.test(str)) {
+    const n = Number(str);
+    if (Number.isSafeInteger(n) || !Number.isInteger(n)) return n;
+  }
+  return str;
+}
+
+function asBool(raw: unknown, field: string): boolean {
+  if (raw === true || raw === 'true') return true;
+  if (raw === false || raw === 'false') return false;
+  throw AppError.badRequest('VALIDATION_ERROR', [
+    { field, code: 'INVALID_BOOLEAN', message: `${field} phải là boolean` },
+  ]);
+}
+
+function asInt(raw: unknown, field: string, min: number, max?: number): number {
+  const n = Number(asText(raw, field).trim());
+  if (!Number.isInteger(n) || n < min || (max !== undefined && n > max)) {
+    const msg =
+      max !== undefined
+        ? `${field} phải trong khoảng ${min}..${max}`
+        : `${field} >= ${min}`;
+    throw AppError.badRequest('VALIDATION_ERROR', [
+      { field, code: 'INVALID_RANGE', message: msg },
+    ]);
+  }
+  return n;
+}
+
+function checkToken(token: string, field: string): void {
+  if (!token || token.startsWith('$') || UNSAFE_KEYS.has(token)) {
+    throw AppError.badRequest('QUERY_OPERATOR_NOT_ALLOWED', [
+      {
+        field,
+        code: 'QUERY_OPERATOR_NOT_ALLOWED',
+        message: 'QUERY_OPERATOR_NOT_ALLOWED',
+      },
+    ]);
+  }
+}
+
+function buildClause(
+  field: string,
+  op: FilterOp,
+  val: unknown,
+): Record<string, unknown> {
+  const asList = () =>
+    Array.isArray(val)
+      ? val.map((item) => asScalar(item, field))
+      : asText(val, field)
+          .split(',')
+          .map((s) => s.trim())
+          .filter(Boolean)
+          .map((s) => asScalar(s, field));
+
+  switch (op) {
+    case 'eq':
+      return { [field]: asScalar(val, field) };
+    case 'ne':
+      return { [field]: { $ne: asScalar(val, field) } };
+    case 'gt':
+      return { [field]: { $gt: asScalar(val, field) } };
+    case 'gte':
+      return { [field]: { $gte: asScalar(val, field) } };
+    case 'lt':
+      return { [field]: { $lt: asScalar(val, field) } };
+    case 'lte':
+      return { [field]: { $lte: asScalar(val, field) } };
+    case 'in':
+      return { [field]: { $in: asList() } };
+    case 'nin':
+      return { [field]: { $nin: asList() } };
+    case 'like':
+      return { [field]: { $like: `%${escapeLike(asText(val, field))}%` } };
+    case 'ilike':
+      return { [field]: { $ilike: `%${escapeLike(asText(val, field))}%` } };
+    case 'between': {
+      const bounds = asList();
+      if (bounds.length !== 2 || bounds[0] === null || bounds[1] === null) {
+        throw AppError.badRequest('VALIDATION_ERROR', [
+          {
+            field,
+            code: 'INVALID_RANGE',
+            message: `${field} between cần đúng 2 mốc`,
+          },
+        ]);
+      }
+      return { [field]: { $gte: bounds[0], $lte: bounds[1] } };
+    }
+    case 'null':
+      return { [field]: asBool(val, field) ? null : { $ne: null } };
+  }
+}
+
+function parseSort<
+  E extends BaseEntity,
+  C extends object,
+  U extends object,
+  Q extends object,
+>(
+  rawSort: unknown,
+  resource: ResourceDefinition<E, C, U, Q>,
+): Record<string, SortOrder> {
+  const defaultSort: Record<string, SortOrder | undefined> = resource.query
+    ?.defaultSort ?? {
+    [DEFAULT_SORT_FIELD]: DEFAULT_SORT_ORDER,
+  };
+  const sortable = new Set<string>([
+    'id',
+    ...Object.keys(defaultSort),
+    ...(resource.query?.sortable ?? []),
+  ]);
+  const sort: Record<string, SortOrder> = {};
+
+  if (typeof rawSort === 'string' && rawSort.trim()) {
+    for (const part of rawSort.split(',')) {
+      const token = part.trim();
+      if (!token) continue;
+      const desc = token.startsWith('-');
+      const field = desc ? token.slice(1) : token;
+      checkToken(field, field);
+      if (!sortable.has(field)) {
+        throw AppError.badRequest('QUERY_SORT_NOT_ALLOWED', [
+          {
+            field,
+            code: 'QUERY_SORT_NOT_ALLOWED',
+            message: 'QUERY_SORT_NOT_ALLOWED',
+          },
+        ]);
+      }
+      sort[field] = desc ? 'desc' : 'asc';
+    }
+  } else {
+    for (const [field, dir] of Object.entries(defaultSort)) {
+      if (dir === 'asc' || dir === 'desc') sort[field] = dir;
+    }
+  }
+
+  sort.id ??= 'asc';
+  return sort;
+}
+
 export function parseQuery<
   E extends BaseEntity,
   C extends object,
   U extends object,
+  Q extends object,
 >(
   rawQuery: Record<string, unknown> | undefined,
-  resource: ResourceDefinition<E, C, U>,
+  resource: ResourceDefinition<E, C, U, Q>,
   user?: IAuthUser,
 ): ParsedQuery<E> {
   const query = rawQuery ?? {};
@@ -63,80 +230,6 @@ export function parseQuery<
     ABSOLUTE_MAX_LIMIT,
   );
   const defaultLimit = Math.min(cfg?.defaultLimit ?? DEFAULT_LIMIT, maxLimit);
-
-  const asText = (raw: unknown, field: string): string => {
-    if (
-      typeof raw === 'string' ||
-      typeof raw === 'number' ||
-      typeof raw === 'boolean'
-    ) {
-      return String(raw);
-    }
-    throw AppError.badRequest('VALIDATION_ERROR', [
-      {
-        field,
-        code: 'INVALID_SCALAR',
-        message: `${field} phải là giá trị đơn`,
-      },
-    ]);
-  };
-
-  const asScalar = (
-    raw: unknown,
-    field: string,
-  ): string | number | boolean | null => {
-    if (raw === null || typeof raw === 'number' || typeof raw === 'boolean') {
-      return raw;
-    }
-    const str = asText(raw, field);
-    if (str === 'true') return true;
-    if (str === 'false') return false;
-    if (str === 'null') return null;
-    if (/^-?\d+(\.\d+)?$/.test(str) && !/^0\d+/.test(str)) {
-      const n = Number(str);
-      if (Number.isSafeInteger(n) || !Number.isInteger(n)) return n;
-    }
-    return str;
-  };
-
-  const asBool = (raw: unknown, field: string): boolean => {
-    if (raw === true || raw === 'true') return true;
-    if (raw === false || raw === 'false') return false;
-    throw AppError.badRequest('VALIDATION_ERROR', [
-      { field, code: 'INVALID_BOOLEAN', message: `${field} phải là boolean` },
-    ]);
-  };
-
-  const asInt = (
-    raw: unknown,
-    field: string,
-    min: number,
-    max?: number,
-  ): number => {
-    const n = Number(asText(raw, field).trim());
-    if (!Number.isInteger(n) || n < min || (max !== undefined && n > max)) {
-      const msg =
-        max !== undefined
-          ? `${field} phải trong khoảng ${min}..${max}`
-          : `${field} >= ${min}`;
-      throw AppError.badRequest('VALIDATION_ERROR', [
-        { field, code: 'INVALID_RANGE', message: msg },
-      ]);
-    }
-    return n;
-  };
-
-  const checkToken = (token: string, field: string): void => {
-    if (!token || token.startsWith('$') || UNSAFE_KEYS.has(token)) {
-      throw AppError.badRequest('QUERY_OPERATOR_NOT_ALLOWED', [
-        {
-          field,
-          code: 'QUERY_OPERATOR_NOT_ALLOWED',
-          message: 'QUERY_OPERATOR_NOT_ALLOWED',
-        },
-      ]);
-    }
-  };
 
   const page =
     query.page !== undefined ? asInt(query.page, 'page', 1) : DEFAULT_PAGE;
@@ -163,7 +256,7 @@ export function parseQuery<
   const filterable = new Set<string>(cfg?.filterable ?? []);
   const clauses: Record<string, unknown>[] = [];
 
-  const addFilter = (field: string, opRaw: string, val: unknown): void => {
+  const pushClause = (field: string, opRaw: string, val: unknown): void => {
     checkToken(field, field);
     checkToken(opRaw, field);
     if (!OP_SET.has(opRaw)) {
@@ -184,103 +277,35 @@ export function parseQuery<
         },
       ]);
     }
-
-    const asList = () =>
-      Array.isArray(val)
-        ? val.map((item) => asScalar(item, field))
-        : asText(val, field)
-            .split(',')
-            .map((s) => s.trim())
-            .filter(Boolean)
-            .map((s) => asScalar(s, field));
-
-    const op = opRaw as FilterOp;
-    switch (op) {
-      case 'eq':
-        clauses.push({ [field]: asScalar(val, field) });
-        return;
-      case 'ne':
-        clauses.push({ [field]: { $ne: asScalar(val, field) } });
-        return;
-      case 'gt':
-        clauses.push({ [field]: { $gt: asScalar(val, field) } });
-        return;
-      case 'gte':
-        clauses.push({ [field]: { $gte: asScalar(val, field) } });
-        return;
-      case 'lt':
-        clauses.push({ [field]: { $lt: asScalar(val, field) } });
-        return;
-      case 'lte':
-        clauses.push({ [field]: { $lte: asScalar(val, field) } });
-        return;
-      case 'in':
-        clauses.push({ [field]: { $in: asList() } });
-        return;
-      case 'nin':
-        clauses.push({ [field]: { $nin: asList() } });
-        return;
-      case 'like':
-        clauses.push({
-          [field]: { $like: `%${escapeLike(asText(val, field))}%` },
-        });
-        return;
-      case 'ilike':
-        clauses.push({
-          [field]: { $ilike: `%${escapeLike(asText(val, field))}%` },
-        });
-        return;
-      case 'between': {
-        const bounds = asList();
-        if (bounds.length !== 2 || bounds[0] === null || bounds[1] === null) {
-          throw AppError.badRequest('VALIDATION_ERROR', [
-            {
-              field,
-              code: 'INVALID_RANGE',
-              message: `${field} between cần đúng 2 mốc`,
-            },
-          ]);
-        }
-        clauses.push({ [field]: { $gte: bounds[0], $lte: bounds[1] } });
-        return;
-      }
-      case 'null':
-        clauses.push({
-          [field]: asBool(val, field) ? null : { $ne: null },
-        });
-        return;
-    }
+    clauses.push(buildClause(field, opRaw as FilterOp, val));
   };
 
   for (const [key, val] of Object.entries(query)) {
     if (val === undefined) continue;
     const match = BRACKET_RE.exec(key);
-    if (match) addFilter(match[1] ?? '', match[2] ?? 'eq', val);
+    if (match) pushClause(match[1] ?? '', match[2] ?? 'eq', val);
   }
 
-  if (
-    query.filter &&
-    typeof query.filter === 'object' &&
-    !Array.isArray(query.filter)
-  ) {
+  const nested = query.filter;
+  if (nested && typeof nested === 'object' && !Array.isArray(nested)) {
     for (const [field, rawVal] of Object.entries(
-      query.filter as Record<string, unknown>,
+      nested as Record<string, unknown>,
     )) {
       if (rawVal === undefined) continue;
       checkToken(field, field);
       if (
-        rawVal !== null &&
-        typeof rawVal === 'object' &&
-        !Array.isArray(rawVal)
+        rawVal === null ||
+        typeof rawVal !== 'object' ||
+        Array.isArray(rawVal)
       ) {
-        for (const [op, opVal] of Object.entries(
-          rawVal as Record<string, unknown>,
-        )) {
-          if (opVal !== undefined) addFilter(field, op, opVal);
-        }
+        pushClause(field, 'eq', rawVal);
         continue;
       }
-      addFilter(field, 'eq', rawVal);
+      for (const [op, opVal] of Object.entries(
+        rawVal as Record<string, unknown>,
+      )) {
+        if (opVal !== undefined) pushClause(field, op, opVal);
+      }
     }
   }
 
@@ -309,40 +334,12 @@ export function parseQuery<
         : { $and: clauses }
   ) as FilterQuery<E>;
 
-  const defaultSort = cfg?.defaultSort ?? {
-    [DEFAULT_SORT_FIELD]: DEFAULT_SORT_DIRECTION,
+  return {
+    where,
+    sort: parseSort(query.sort, resource),
+    page,
+    limit,
+    withTotal,
+    withDeleted,
   };
-  const sortable = new Set<string>([
-    'id',
-    ...Object.keys(defaultSort),
-    ...(cfg?.sortable ?? []),
-  ]);
-
-  const sort: Record<string, 'asc' | 'desc'> = {};
-  if (typeof query.sort === 'string' && query.sort.trim()) {
-    for (const part of query.sort.split(',')) {
-      const token = part.trim();
-      if (!token) continue;
-      const desc = token.startsWith('-');
-      const field = desc ? token.slice(1) : token;
-      checkToken(field, field);
-      if (!sortable.has(field)) {
-        throw AppError.badRequest('QUERY_SORT_NOT_ALLOWED', [
-          {
-            field,
-            code: 'QUERY_SORT_NOT_ALLOWED',
-            message: 'QUERY_SORT_NOT_ALLOWED',
-          },
-        ]);
-      }
-      sort[field] = desc ? 'desc' : 'asc';
-    }
-  } else {
-    for (const [field, dir] of Object.entries(defaultSort)) {
-      if (dir !== undefined) sort[field] = dir === -1 ? 'desc' : 'asc';
-    }
-  }
-  sort.id ??= 'asc';
-
-  return { where, sort, page, limit, withTotal, withDeleted };
 }
