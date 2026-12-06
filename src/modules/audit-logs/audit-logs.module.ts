@@ -2,11 +2,12 @@ import { Global, Module } from '@nestjs/common';
 import { APP_INTERCEPTOR } from '@nestjs/core';
 import { BullModule } from '@nestjs/bull';
 import { QueueName } from '@/common/constants/queue.constant';
-import { provideRepo } from '@/infra/repositories/base.repository';
+import { RepositoryProvider } from '@/infra/repositories/common/repository';
 import { AuditLogController } from './controllers/audit-log.controller';
 import { AuditLog } from './entities/audit-log.entity';
 import { AuditInterceptor } from './interceptors/audit.interceptor';
 import { AuditLogProcessor } from './processors/audit-log.processor';
+import { AuditLogMikroRepository } from './repositories/audit-log-mikro.repository';
 import { AuditLogQueueService } from './services/audit-log-queue.service';
 import { AuditLogService } from './services/audit-log.service';
 
@@ -21,7 +22,7 @@ const hasRedis = Boolean(process.env.REDIS_HOST);
   ],
   controllers: [AuditLogController],
   providers: [
-    provideRepo(AuditLog),
+    RepositoryProvider(AuditLog, AuditLogMikroRepository),
     AuditLogService,
     AuditLogQueueService,
     ...(hasRedis ? [AuditLogProcessor] : []),

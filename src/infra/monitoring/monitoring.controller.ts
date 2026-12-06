@@ -43,7 +43,18 @@ export class MonitoringController {
           allDbUp = false;
           continue;
         }
-        await orm.em.getConnection().execute('SELECT 1');
+        const conn = orm.em.getConnection() as unknown as {
+          execute?: (sql: string) => Promise<unknown>;
+          getDb?: () => { command: (cmd: object) => Promise<unknown> };
+        };
+        const isMongo = orm.config
+          .getDriver()
+          .constructor.name.includes('Mongo');
+        if (isMongo && typeof conn.getDb === 'function') {
+          await conn.getDb().command({ ping: 1 });
+        } else if (typeof conn.execute === 'function') {
+          await conn.execute('SELECT 1');
+        }
         dbChecks[name] = 'up';
       } catch {
         dbChecks[name] = 'down';

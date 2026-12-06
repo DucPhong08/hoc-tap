@@ -5,15 +5,25 @@ import {
   ParseIntPipe,
   Query,
 } from '@nestjs/common';
-import { ApiQuery } from '@nestjs/swagger';
+import { ApiQuery, ApiTags } from '@nestjs/swagger';
 import { Role } from '@/common/constants/role.constant';
 import { Authorize } from '@/common/decorators/authorize.decorator';
-import { BaseController } from '@/infra/base/base.controller';
-import { AuditLogResource } from '../audit-log.resource';
+import { BaseController } from '@/infra/controllers/base.controller';
+import { AuditLogConditionDto } from '../dto/audit-log-condition.dto';
+import { AuditLog } from '../entities/audit-log.entity';
 import { AuditLogService } from '../services/audit-log.service';
 
-@Controller(AuditLogResource.path)
-export class AuditLogController extends BaseController(AuditLogResource) {
+@Controller('audit-logs')
+@ApiTags('audit-logs')
+export class AuditLogController extends BaseController({
+  entity: AuditLog,
+  dto: {
+    condition: AuditLogConditionDto,
+  },
+  routes: {
+    only: ['getPage', 'getMany', 'getById'],
+  },
+}) {
   constructor(private readonly auditLogService: AuditLogService) {
     super(auditLogService);
   }

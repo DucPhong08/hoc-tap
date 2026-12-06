@@ -1,10 +1,10 @@
 import { Entity, Property } from '@mikro-orm/core';
 import { Role } from '@/common/constants/role.constant';
-import { BaseEntity, SoftDeletableEntity } from '@/common/entity/base.entity';
+import { BaseEntity } from '@/common/entity/base.entity';
 import { AppError } from '@/common/errors/app.error';
 import type { IAuthUser } from '@/common/interfaces/auth-user.interface';
-import { parseQuery } from '@/infra/base/query-parser';
-import { defineResource } from '@/infra/base/resource';
+import { BaseController } from '@/infra/controllers/base.controller';
+import { parseQuery, type QueryParseConfig } from '@/infra/query/query-parser';
 
 @Entity()
 class PlainTag extends BaseEntity {
@@ -13,7 +13,7 @@ class PlainTag extends BaseEntity {
 }
 
 @Entity()
-class SoftUser extends SoftDeletableEntity {
+class SoftUser extends BaseEntity {
   @Property()
   email!: string;
 
@@ -37,12 +37,7 @@ class CreateTagDto {
   name!: string;
 }
 
-class CreateSoftUserDto {
-  email!: string;
-  firstName!: string;
-}
-
-describe('defineResource & parseQuery (Pure Unit Specs)', () => {
+describe('BaseController Config & parseQuery (Pure Unit Specs)', () => {
   const normalUser: IAuthUser = {
     id: 'u-1',
     email: 'user@example.com',
@@ -56,10 +51,7 @@ describe('defineResource & parseQuery (Pure Unit Specs)', () => {
     sessionId: 's-2',
   };
 
-  const userRes = defineResource({
-    entity: SoftUser,
-    path: 'soft-users',
-    dto: { create: CreateSoftUserDto, update: CreateSoftUserDto },
+  const userQueryCfg: QueryParseConfig<SoftUser> = {
     softDelete: true,
     access: {
       read: [Role.USER, Role.ADMIN],
@@ -73,17 +65,16 @@ describe('defineResource & parseQuery (Pure Unit Specs)', () => {
       defaultSort: { createdAt: 'desc' },
       maxLimit: 50,
     },
-  });
+  };
 
-  it('poka-yoke D7: ném lỗi ngay khi bật softDelete: true trên entity không kế thừa SoftDeletableEntity', () => {
+  it('poka-yoke: BaseController ném lỗi ngay khi bật import.enabled: true nhưng thiếu dto.import', () => {
     expect(() =>
-      defineResource({
+      BaseController({
         entity: PlainTag,
-        path: 'plain-tags',
         dto: { create: CreateTagDto, update: CreateTagDto },
-        softDelete: true,
+        import: { enabled: true },
       }),
-    ).toThrow(/SoftDeletableEntity/);
+    ).toThrow(/dto\.import/);
   });
 
   it('parse đúng cả cú pháp phẳng Express 5 (eq, in, between, null) lẫn sort + q + withTotal=false', () => {
@@ -100,7 +91,7 @@ describe('defineResource & parseQuery (Pure Unit Specs)', () => {
         q: '100%_nguyen',
         withTotal: 'false',
       },
-      userRes,
+      userQueryCfg,
       adminUser,
     );
 
@@ -132,7 +123,7 @@ describe('defineResource & parseQuery (Pure Unit Specs)', () => {
   it('chặn trường lọc ngoài allowlist (filter[password], filter[deletedAt]) với 400 QUERY_FIELD_NOT_ALLOWED kèm tên trường', () => {
     for (const badKey of ['filter[password]', 'filter[deletedAt]']) {
       try {
-        parseQuery({ [badKey]: 'x' }, userRes, adminUser);
+        parseQuery({ [badKey]: 'x' }, userQueryCfg, adminUser);
         throw new Error('Expected AppError');
       } catch (err) {
         expect(err).toBeInstanceOf(AppError);
@@ -162,13 +153,14 @@ describe('defineResource & parseQuery (Pure Unit Specs)', () => {
 
   it('chặn toán tử lạ / NoSQL injection ($where, $regex) với 400 QUERY_OPERATOR_NOT_ALLOWED', () => {
     expectAppError(
-      () => parseQuery({ 'filter[$where]': '1==1' }, userRes, adminUser),
+      () => parseQuery({ 'filter[$where]': '1==1' }, userQueryCfg, adminUser),
       400,
       'QUERY_OPERATOR_NOT_ALLOWED',
     );
 
     expectAppError(
-      () => parseQuery({ 'filter[email][$regex]': '.*' }, userRes, adminUser),
+      () =>
+        parseQuery({ 'filter[email][$regex]': '.*' }, userQueryCfg, adminUser),
       400,
       'QUERY_OPERATOR_NOT_ALLOWED',
     );
@@ -176,30 +168,34 @@ describe('defineResource & parseQuery (Pure Unit Specs)', () => {
 
   it('chặn trường sort ngoài allowlist với 400 QUERY_SORT_NOT_ALLOWED và chặn limit vượt maxLimit', () => {
     expectAppError(
-      () => parseQuery({ sort: '-password' }, userRes, adminUser),
+      () => parseQuery({ sort: '-password' }, userQueryCfg, adminUser),
       400,
       'QUERY_SORT_NOT_ALLOWED',
     );
 
     expectAppError(
-      () => parseQuery({ limit: '51' }, userRes, adminUser),
+      () => parseQuery({ limit: '51' }, userQueryCfg, adminUser),
       400,
       'VALIDATION_ERROR',
     );
   });
 
   it('sửa E18: Role.USER gửi softDelete=true hoặc withDeleted=true bị bỏ qua (withDeleted=false); Role.ADMIN có quyền restore mới được bật', () => {
-    const asUser = parseQuery({ softDelete: 'true' }, userRes, normalUser);
+    const asUser = parseQuery({ softDelete: 'true' }, userQueryCfg, normalUser);
     expect(asUser.withDeleted).toBe(false);
 
-    const asAdmin = parseQuery({ withDeleted: 'true' }, userRes, adminUser);
+    const asAdmin = parseQuery(
+      { withDeleted: 'true' },
+      userQueryCfg,
+      adminUser,
+    );
     expect(asAdmin.withDeleted).toBe(true);
   });
 
   it('hỗ trợ cả cú pháp ?condition={"role":"admin"} của QLĐT qua cùng một bộ lọc allowlist', () => {
     const parsed = parseQuery(
       { condition: JSON.stringify({ role: 'admin', age: { gte: 20 } }) },
-      userRes,
+      userQueryCfg,
       adminUser,
     );
     expect(parsed.where).toEqual({
@@ -210,7 +206,7 @@ describe('defineResource & parseQuery (Pure Unit Specs)', () => {
       () =>
         parseQuery(
           { condition: JSON.stringify({ password: 'leak' }) },
-          userRes,
+          userQueryCfg,
           adminUser,
         ),
       400,

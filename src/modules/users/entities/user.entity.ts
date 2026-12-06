@@ -3,18 +3,19 @@ import {
   BeforeUpdate,
   Collection,
   Entity,
+  Enum,
   OneToMany,
   Property,
   type Opt,
 } from '@mikro-orm/core';
 import { Exclude } from 'class-transformer';
-import { SoftDeletableEntity } from '@/common/entity/base.entity';
+import { BaseEntity } from '@/common/entity/base.entity';
 import { Role } from '@/common/constants/role.constant';
 import { AuthProvider } from '@/modules/auth/auth.types';
 import type { SessionEntity } from '@/modules/auth/entities/session.entity';
 
 @Entity({ tableName: 'users' })
-export class User extends SoftDeletableEntity {
+export class User extends BaseEntity {
   @Property({ unique: true, length: 150 })
   email!: string;
 
@@ -31,10 +32,10 @@ export class User extends SoftDeletableEntity {
   @Property({ nullable: true, length: 500 })
   avatar?: string;
 
-  @Property({ default: Role.USER })
+  @Enum({ items: () => Role, default: Role.USER })
   role: Opt<Role> = Role.USER;
 
-  @Property({ default: AuthProvider.LOCAL })
+  @Enum({ items: () => AuthProvider, default: AuthProvider.LOCAL })
   provider: Opt<AuthProvider> = AuthProvider.LOCAL;
 
   @Property({ default: true })

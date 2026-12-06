@@ -9,8 +9,7 @@ import { Authorize } from '@/common/decorators/authorize.decorator';
 import { RoutePolicyScanner } from '@/common/guards/route-policy.scanner';
 import { Role } from '@/common/constants/role.constant';
 import { DB_ORMS } from '@/database/database.constants';
-import { BaseController } from '@/infra/base/base.controller';
-import { defineResource } from '@/infra/base/resource';
+import { BaseController } from '@/infra/controllers/base.controller';
 import { AuditLog } from '@/modules/audit-logs/entities/audit-log.entity';
 import { SettingKey } from '@/modules/settings/constants/setting-key.constant';
 import { CreateUserDto } from '@/modules/users/dto/create-user.dto';
@@ -66,11 +65,12 @@ interface AuditLogShape {
   action: string;
 }
 
-const ProbeMixedResource = defineResource({
+@Controller('p4-probe-mixed')
+class ProbeMixedRoleController extends BaseController({
   entity: User,
-  path: 'p4-probe-mixed',
   dto: { create: CreateUserDto, update: UpdateUserDto },
   softDelete: true,
+  routes: { include: ['updateOne', 'deleteOne'] },
   access: {
     read: [Role.USER, Role.ADMIN],
     write: [Role.ADMIN],
@@ -81,10 +81,7 @@ const ProbeMixedResource = defineResource({
     sortable: ['createdAt', 'email'],
     searchable: ['email', 'firstName'],
   },
-});
-
-@Controller(ProbeMixedResource.path)
-class ProbeMixedRoleController extends BaseController(ProbeMixedResource) {
+}) {
   constructor(userService: UserService) {
     super(userService);
   }
@@ -832,7 +829,7 @@ describe('Phase 4 — Full System E2E, Role Matrix, Regression Proofs & Query Me
         createdAt: new Date(Date.now() - 400 * 86_400_000),
         updatedAt: new Date(Date.now() - 400 * 86_400_000),
       });
-      await logsEm.persistAndFlush(oldLog);
+      await logsEm.persist(oldLog).flush();
 
       expect(
         (
@@ -858,9 +855,9 @@ describe('Phase 4 — Full System E2E, Role Matrix, Regression Proofs & Query Me
   describe('Security Regression Proofs — E1, E3, E5, E18 & Query Allowlist', () => {
     it('[VERIFIED D1 — Sửa E3a] Subclass quên gắn @Authorize trên custom route bị RoutePolicyScanner chặn boot ngay', async () => {
       @Controller('unannotated-e3a-probe')
-      class UnannotatedSubclassController extends BaseController(
-        ProbeMixedResource,
-      ) {
+      class UnannotatedSubclassController extends BaseController({
+        entity: User,
+      }) {
         constructor() {
           super(undefined as never);
         }

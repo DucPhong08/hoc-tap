@@ -5,10 +5,11 @@ import { PassportModule } from '@nestjs/passport';
 import type { StringValue } from 'ms';
 import { WS_AUTH_VERIFIER } from '@/common/interfaces/ws-auth.interface';
 import type { AuthConfig } from '@/config/configuration';
-import { provideRepo } from '@/infra/repositories/base.repository';
+import { RepositoryProvider } from '@/infra/repositories/common/repository';
 import { UsersModule } from '../users/users.module';
 import { AuthController } from './controllers/auth.controller';
 import { SessionEntity } from './entities/session.entity';
+import { SessionMikroRepository } from './repositories/session-mikro.repository';
 import { AuthService } from './services/auth.service';
 import { SessionService } from './services/session.service';
 import { JwtStrategy } from './strategies/jwt.strategy';
@@ -41,9 +42,7 @@ import { FacebookStrategy, GoogleStrategy } from './strategies/oauth.strategy';
   ],
   controllers: [AuthController],
   providers: [
-    provideRepo(SessionEntity, {
-      populate: { getById: ['user'], getOne: ['user'] },
-    }),
+    RepositoryProvider(SessionEntity, SessionMikroRepository),
     SessionService,
     { provide: WS_AUTH_VERIFIER, useExisting: SessionService },
     AuthService,

@@ -2,12 +2,7 @@ import type { Writable } from 'stream';
 import type { BaseEntity } from '@/common/entity/base.entity';
 import { AppError } from '@/common/errors/app.error';
 import type { IAuthUser } from '@/common/interfaces/auth-user.interface';
-import {
-  EXPORT_STREAM_BATCH_SIZE,
-  IMPORT_CHUNK_SIZE,
-  MAX_IMPORT_ROWS,
-} from '@/infra/base/base.constants';
-import type { ParsedQuery } from '@/infra/base/base.types';
+import { getExcelColumns } from '@/infra/dto/excel-column.decorator';
 import {
   buildErrorBuffer,
   buildTemplateBuffer,
@@ -18,16 +13,24 @@ import {
   type RawSheetRow,
   type ResolvedColumn,
 } from '@/infra/excel/workbook';
-import type { BaseRepository } from '@/infra/repositories/base.repository';
-import type {
-  ExchangeResourceDefinition,
-  ImportCommitMode,
-  ImportCommitResult,
-  ImportConflictStrategy,
-  ImportContext,
-  ImportPayload,
-  ImportRow,
-  ImportValidationResult,
+import type { ParsedQuery } from '@/infra/query/query-parser';
+import type { BaseRepository } from '@/infra/repositories/common/base-repository.interface';
+import {
+  EXPORT_STREAM_BATCH_SIZE,
+  IMPORT_CHUNK_SIZE,
+  MAX_IMPORT_ROWS,
+} from '@/infra/repositories/common/repository.types';
+import {
+  resolveExportConfig,
+  resolveImportConfig,
+  type ExchangeConfig,
+  type ImportCommitMode,
+  type ImportCommitResult,
+  type ImportConflictStrategy,
+  type ImportContext,
+  type ImportPayload,
+  type ImportRow,
+  type ImportValidationResult,
 } from './exchange.types';
 import {
   mergeBatchIssues,
@@ -60,65 +63,142 @@ async function extractRawRows(
   throw AppError.badRequest('VALIDATION_ERROR');
 }
 
-async function evaluateImport<
+export function resolveExchangeColumns<E extends BaseEntity, I extends object>(
+  resource: ExchangeConfig<E, I>,
+  mode: 'import' | 'export',
+): ResolvedColumn[] {
+  const source = resource.columns ?? getExcelColumns(resource.dto?.import);
+  return resolveColumns(source, mode);
+}
+
+async function preloadAndReconcile<
   E extends BaseEntity,
-  C extends object,
-  U extends object,
-  Q extends object,
->(
+  I extends object,
+>(params: {
+  rows: ImportRow<I>[];
+  singleKey?: ResolvedColumn;
+  onConflict: ImportConflictStrategy;
+  resource: ExchangeConfig<E, I>;
+  repo: BaseRepository<E>;
+  user: IAuthUser;
+}): Promise<{ rows: ImportRow<I>[]; existing: Map<string, E> }> {
+  const { rows, singleKey, onConflict, resource, repo, user } = params;
+  const existing = new Map<string, E>();
+  if (!singleKey) return { rows, existing };
+
+  const keyField = singleKey.field;
+  const keys = [
+    ...new Set(
+      rows.flatMap((r) =>
+        r.status === 'VALID' ? [cellToText(readProp(r.data, keyField))] : [],
+      ),
+    ),
+  ].filter(Boolean);
+
+  const rawScope = resource.scope
+    ? (resource.scope(user) as Record<string, unknown>)
+    : null;
+  const activeScope =
+    rawScope && Object.keys(rawScope).length > 0 ? rawScope : null;
+  const allowedIds = new Set<string>();
+
+  for (let i = 0; i < keys.length; i += IMPORT_CHUNK_SIZE) {
+    const slice = keys.slice(i, i + IMPORT_CHUNK_SIZE);
+    const chunkMap = await repo.getMap(
+      keyField as keyof E & string,
+      repo.where({ [keyField]: { $in: slice } }),
+      {
+        limit: slice.length,
+        withDeleted: Boolean(resource.softDelete),
+        lean: true,
+      },
+    );
+    for (const [k, item] of chunkMap) existing.set(k, item);
+    if (!activeScope || chunkMap.size === 0) continue;
+
+    const scopedRows = await repo.getMany(
+      repo.where({ $and: [{ [keyField]: { $in: slice } }, activeScope] }),
+      {
+        select: ['id'],
+        limit: slice.length,
+        withDeleted: Boolean(resource.softDelete),
+        lean: true,
+      },
+    );
+    for (const sr of scopedRows) allowedIds.add(sr.id);
+  }
+
+  const checked = activeScope
+    ? rows.map((row): ImportRow<I> => {
+        if (row.status !== 'VALID') return row;
+        const keyVal = cellToText(readProp(row.data, keyField));
+        const matched = existing.get(keyVal);
+        if (!matched || allowedIds.has(matched.id)) return row;
+        return {
+          rowNumber: row.rowNumber,
+          status: 'INVALID',
+          raw: row.raw,
+          errors: [
+            {
+              field: keyField,
+              code: 'FORBIDDEN_SCOPE',
+              message: `${singleKey.label} "${keyVal}" thuộc phạm vi đơn vị khác`,
+            },
+          ],
+        };
+      })
+    : rows;
+
+  return {
+    rows: reconcileConflicts(checked, existing, singleKey, onConflict),
+    existing,
+  };
+}
+
+async function evaluateImport<E extends BaseEntity, I extends object>(
   payload: ImportPayload,
-  resource: ExchangeResourceDefinition<E, C, U, Q>,
+  resource: ExchangeConfig<E, I>,
   repo: BaseRepository<E>,
   user: IAuthUser,
 ) {
-  const cols = resolveColumns(resource.columns, 'import');
+  const cols = resolveExchangeColumns(resource, 'import');
   if (!cols.length) throw AppError.badRequest('IMPORT_COLUMNS_NOT_CONFIGURED');
 
+  const ImportDto = resource.dto?.import;
+  if (!ImportDto) throw AppError.badRequest('IMPORT_DTO_NOT_CONFIGURED');
+
+  const importCfg = resolveImportConfig(resource.import);
   const keyCols = cols.filter((c) => c.key);
   const onConflict: ImportConflictStrategy =
-    payload.onConflict ?? resource.import?.onConflict ?? 'upsert';
+    payload.onConflict ?? importCfg?.onConflict ?? 'upsert';
   const mode: ImportCommitMode =
-    payload.mode ?? resource.import?.mode ?? 'all-or-nothing';
+    payload.mode ?? importCfg?.mode ?? 'all-or-nothing';
 
-  // 1–3. Đọc nguồn dữ liệu, chuẩn hoá từng ô, validate DTO và bắt trùng trong file
+  // 1–3. Đọc nguồn dữ liệu, chuẩn hoá từng ô, validate theo dto.import và bắt trùng trong file
   const rawRows = await extractRawRows(payload, cols);
-  let rows = validateAndDedupeRows(
+  const initialRows = validateAndDedupeRows<I>(
     rawRows,
     cols,
     keyCols,
-    resource.dto?.create,
+    ImportDto,
   );
 
-  // 4. Preload dữ liệu hiện có từ DB theo lô $in và đối chiếu xung đột
-  const existing = new Map<string, E>();
-  const singleKey = keyCols.length === 1 ? keyCols[0] : undefined;
-  if (singleKey) {
-    const keyField = singleKey.field;
-    const keys = [
-      ...new Set(
-        rows.flatMap((r) =>
-          r.status === 'VALID' ? [cellToText(readProp(r.data, keyField))] : [],
-        ),
-      ),
-    ].filter(Boolean);
-
-    for (let i = 0; i < keys.length; i += IMPORT_CHUNK_SIZE) {
-      const slice = keys.slice(i, i + IMPORT_CHUNK_SIZE);
-      const found = await repo.getMany(
-        repo.where({ [keyField]: { $in: slice } }),
-        { limit: slice.length, withDeleted: true, lean: true },
-      );
-      for (const item of found) {
-        existing.set(cellToText(readProp(item, keyField)), item);
-      }
-    }
-    rows = reconcileConflicts(rows, existing, singleKey, onConflict);
-  }
+  // 4. Preload dữ liệu hiện có từ DB theo lô $in, kiểm tra scope(user) và đối chiếu xung đột
+  const preloaded = await preloadAndReconcile({
+    rows: initialRows,
+    singleKey: keyCols.length === 1 ? keyCols[0] : undefined,
+    onConflict,
+    resource,
+    repo,
+    user,
+  });
+  let rows = preloaded.rows;
+  const existing = preloaded.existing;
 
   // 5. Validate nghiệp vụ theo lô (validateBatch)
-  if (resource.import?.validateBatch) {
+  if (importCfg?.validateBatch) {
     const candidateIndices: number[] = [];
-    const candidateDtos: C[] = [];
+    const candidateDtos: I[] = [];
     rows.forEach((r, idx) => {
       if (r.status === 'VALID' || r.status === 'EXISTS_WILL_UPDATE') {
         candidateIndices.push(idx);
@@ -126,7 +206,7 @@ async function evaluateImport<
       }
     });
     if (candidateDtos.length) {
-      const issues = await resource.import.validateBatch(candidateDtos, {
+      const issues = await importCfg.validateBatch(candidateDtos, {
         user,
         existing,
         mode,
@@ -136,45 +216,35 @@ async function evaluateImport<
   }
 
   // 6. Tổng hợp kết quả
-  const result: ImportValidationResult<C> = {
+  const result: ImportValidationResult<I> = {
     rows,
     summary: summarizeRows(rows),
   };
   return { cols, keyCols, onConflict, mode, existing, result };
 }
 
-export function buildImportTemplate<
-  E extends BaseEntity,
-  C extends object,
-  U extends object,
-  Q extends object,
->(resource: ExchangeResourceDefinition<E, C, U, Q>): Promise<Buffer> {
-  return buildTemplateBuffer(resolveColumns(resource.columns, 'import'));
+export function buildImportTemplate<E extends BaseEntity, I extends object>(
+  resource: ExchangeConfig<E, I>,
+): Promise<Buffer> {
+  return buildTemplateBuffer(resolveExchangeColumns(resource, 'import'));
 }
 
-export async function validateImport<
-  E extends BaseEntity,
-  C extends object,
-  U extends object,
-  Q extends object,
->(
+export async function validateImport<E extends BaseEntity, I extends object>(
   payload: ImportPayload,
-  resource: ExchangeResourceDefinition<E, C, U, Q>,
+  resource: ExchangeConfig<E, I>,
   repo: BaseRepository<E>,
   user: IAuthUser,
-): Promise<ImportValidationResult<C>> {
+): Promise<ImportValidationResult<I>> {
   const { result } = await evaluateImport(payload, resource, repo, user);
   return result;
 }
 
 export async function buildImportErrorWorkbook<
   E extends BaseEntity,
-  C extends object,
-  U extends object,
-  Q extends object,
+  I extends object,
 >(
   payload: ImportPayload,
-  resource: ExchangeResourceDefinition<E, C, U, Q>,
+  resource: ExchangeConfig<E, I>,
   repo: BaseRepository<E>,
   user: IAuthUser,
 ): Promise<Buffer> {
@@ -191,9 +261,9 @@ export async function buildImportErrorWorkbook<
   );
 }
 
-function assertAllOrNothingValid<C extends object>(
+function assertAllOrNothingValid<I extends object>(
   mode: ImportCommitMode,
-  result: ImportValidationResult<C>,
+  result: ImportValidationResult<I>,
 ): void {
   if (mode !== 'all-or-nothing' || result.summary.invalid === 0) return;
   const details = result.rows
@@ -212,14 +282,9 @@ function assertAllOrNothingValid<C extends object>(
   throw AppError.unprocessable('IMPORT_VALIDATION_FAILED', details);
 }
 
-export async function commitImport<
-  E extends BaseEntity,
-  C extends object,
-  U extends object,
-  Q extends object,
->(
+export async function commitImport<E extends BaseEntity, I extends object>(
   payload: ImportPayload,
-  resource: ExchangeResourceDefinition<E, C, U, Q>,
+  resource: ExchangeConfig<E, I>,
   repo: BaseRepository<E>,
   user: IAuthUser,
 ): Promise<ImportCommitResult> {
@@ -232,11 +297,11 @@ export async function commitImport<
   assertAllOrNothingValid(mode, result);
 
   const createRows = result.rows.filter(
-    (r): r is Extract<ImportRow<C>, { status: 'VALID' }> =>
+    (r): r is Extract<ImportRow<I>, { status: 'VALID' }> =>
       r.status === 'VALID',
   );
   const updateRows = result.rows.filter(
-    (r): r is Extract<ImportRow<C>, { status: 'EXISTS_WILL_UPDATE' }> =>
+    (r): r is Extract<ImportRow<I>, { status: 'EXISTS_WILL_UPDATE' }> =>
       r.status === 'EXISTS_WILL_UPDATE',
   );
   const allDtos = [
@@ -244,19 +309,21 @@ export async function commitImport<
     ...updateRows.map((r) => r.data),
   ];
 
-  const chunkSize = resource.import?.chunkSize ?? IMPORT_CHUNK_SIZE;
+  const importCfg = resolveImportConfig(resource.import);
+  const chunkSize = importCfg?.chunkSize ?? IMPORT_CHUNK_SIZE;
   const keyFields = keyCols.map((c) => c.field as keyof E & string);
   const existingById = new Map<string, E>(
     [...existing.values()].map((item) => [item.id, item]),
   );
 
-  const commitSummary = await repo.transactional(async (tx) => {
-    const ctx: ImportContext<E> = { user, tx, existing, mode };
-    const prepared: object[] =
-      allDtos.length && resource.import?.beforeSave
-        ? await resource.import.beforeSave(allDtos, ctx)
-        : allDtos;
+  // Băm mật khẩu / biến đổi CPU-bound chạy NGOÀI DB transaction để không giữ kết nối
+  const preSaveCtx: ImportContext<E> = { user, existing, mode };
+  const prepared: object[] =
+    allDtos.length && importCfg?.beforeSave
+      ? await importCfg.beforeSave(allDtos, preSaveCtx)
+      : allDtos;
 
+  const commitSummary = await repo.transactional(async (tx) => {
     const toCreate = prepared.slice(0, createRows.length);
     const toUpdate = prepared.slice(createRows.length).map((row, idx) => {
       const prev = existingById.get(updateRows[idx]?.existingId ?? '');
@@ -264,7 +331,7 @@ export async function commitImport<
         ...(prev && { id: prev.id, createdAt: prev.createdAt }),
         ...row,
         updatedAt: new Date(),
-        ...(repo.supportsSoftDelete && { deletedAt: null }),
+        ...(resource.softDelete && { deletedAt: null }),
       };
     });
 
@@ -288,32 +355,31 @@ export async function commitImport<
     };
   });
 
-  if (resource.import?.afterCommit) {
-    await resource.import.afterCommit(commitSummary, { user });
+  if (importCfg?.afterCommit) {
+    await importCfg.afterCommit(commitSummary, { user });
   }
   return commitSummary;
 }
 
 export async function exportToWritable<
   E extends BaseEntity,
-  C extends object,
-  U extends object,
-  Q extends object,
+  I extends object,
 >(params: {
   stream: Writable;
   cols: ResolvedColumn[];
   query: ParsedQuery<E>;
-  resource: ExchangeResourceDefinition<E, C, U, Q>;
+  resource: ExchangeConfig<E, I>;
   repo: BaseRepository<E>;
 }): Promise<void> {
   const { stream, cols, query, resource, repo } = params;
+  const exportCfg = resolveExportConfig(resource.export);
   const selectFields = [
     ...new Set(['id', ...cols.map((c) => c.field)]),
   ] as (keyof E & string)[];
 
   const batches = repo.streamKeyset(query.where, {
     select: selectFields,
-    batchSize: resource.export?.batchSize ?? EXPORT_STREAM_BATCH_SIZE,
+    batchSize: exportCfg?.batchSize ?? EXPORT_STREAM_BATCH_SIZE,
     withDeleted: query.withDeleted,
   });
 

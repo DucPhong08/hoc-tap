@@ -1,4 +1,4 @@
-import { OmitConditionDto } from '@/infra/base/dto-mapper';
+import { OmitConditionDto } from '@/infra/dto/dto-mapper';
 import { User } from '../entities/user.entity';
 
 export class UserConditionDto extends OmitConditionDto(User, [

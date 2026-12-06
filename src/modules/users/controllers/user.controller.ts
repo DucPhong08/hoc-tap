@@ -1,15 +1,34 @@
 import { Body, Controller, Patch } from '@nestjs/common';
+import { ApiTags } from '@nestjs/swagger';
+import { Role } from '@/common/constants/role.constant';
 import { Authorize } from '@/common/decorators/authorize.decorator';
 import { ReqUser } from '@/common/decorators/request-user.decorator';
-import { Role } from '@/common/constants/role.constant';
-import { ExchangeController } from '@/infra/exchange/exchange.controller';
-import { UpdateProfileDto } from '../dto/update-user.dto';
-import type { User } from '../entities/user.entity';
+import { BaseController } from '@/infra/controllers/base.controller';
+import { CreateUserDto } from '../dto/create-user.dto';
+import { ImportUserDto } from '../dto/import-user.dto';
+import { UpdateProfileDto, UpdateUserDto } from '../dto/update-user.dto';
+import { UserConditionDto } from '../dto/user-condition.dto';
+import { User } from '../entities/user.entity';
 import { UserService } from '../services/user.service';
-import { UserResource } from '../user.resource';
 
-@Controller(UserResource.path)
-export class UserController extends ExchangeController(UserResource) {
+@Controller('users')
+@ApiTags('users')
+export class UserController extends BaseController({
+  entity: User,
+  softDelete: true,
+  dto: {
+    create: CreateUserDto,
+    update: UpdateUserDto,
+    condition: UserConditionDto,
+    import: ImportUserDto,
+  },
+  import: {
+    beforeSave: (rows) => UserService.hashImportRows(rows),
+  },
+  export: {
+    fileName: 'danh-sach-nguoi-dung.xlsx',
+  },
+}) {
   constructor(private readonly userService: UserService) {
     super(userService);
   }

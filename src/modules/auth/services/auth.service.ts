@@ -1,9 +1,8 @@
 import { Injectable } from '@nestjs/common';
 import * as bcrypt from 'bcrypt';
-import { Role } from '@/common/constants/role.constant';
 import { AppError } from '@/common/errors/app.error';
 import { AuditLogQueueService } from '@/modules/audit-logs/services/audit-log-queue.service';
-import { User } from '@/modules/users/entities/user.entity';
+import type { User } from '@/modules/users/entities/user.entity';
 import { UserService } from '@/modules/users/services/user.service';
 import {
   AuthProvider,
@@ -21,6 +20,18 @@ const MAX_LOGIN_ATTEMPTS = 5;
 const LOCK_DURATION_MS = 15 * 60 * 1000;
 const DUMMY_BCRYPT_HASH =
   '$2b$10$N9qo8uLOickgx2ZMRZoMyeIjZAgcfl7p92ldGxad68LJZdL17lhWy';
+
+function assertNotLocked(user: User): void {
+  if (user.lockedUntil && user.lockedUntil > new Date()) {
+    const mins = Math.max(
+      1,
+      Math.ceil((user.lockedUntil.getTime() - Date.now()) / 60_000),
+    );
+    throw AppError.unauthorized(
+      `error-account-locked-try-again-in-${mins}-minutes`,
+    );
+  }
+}
 
 @Injectable()
 export class AuthService {
@@ -63,15 +74,7 @@ export class AuthService {
       throw AppError.unauthorized('error-invalid-credentials');
     }
 
-    if (user.lockedUntil && user.lockedUntil > new Date()) {
-      const mins = Math.max(
-        1,
-        Math.ceil((user.lockedUntil.getTime() - Date.now()) / 60_000),
-      );
-      throw AppError.unauthorized(
-        `error-account-locked-try-again-in-${mins}-minutes`,
-      );
-    }
+    assertNotLocked(user);
 
     const matched = await bcrypt
       .compare(dto.password, user.password)
@@ -79,9 +82,10 @@ export class AuthService {
 
     if (!matched) {
       const lockAt = new Date(Date.now() + LOCK_DURATION_MS);
-      await this.userService.repo.raw(
-        'UPDATE "users" SET "failed_login_attempts" = "failed_login_attempts" + 1, "locked_until" = CASE WHEN "failed_login_attempts" + 1 >= ? THEN ? ELSE "locked_until" END, "updated_at" = NOW() WHERE "id" = ?',
-        [MAX_LOGIN_ATTEMPTS, lockAt, user.id],
+      await this.userService.recordFailedLogin(
+        user.id,
+        MAX_LOGIN_ATTEMPTS,
+        lockAt,
       );
       this.auditQueue.dispatch({
         action: 'LOGIN_FAILED',
@@ -100,10 +104,7 @@ export class AuthService {
     }
 
     if (user.failedLoginAttempts > 0 || user.lockedUntil) {
-      await this.userService.repo.updateById(user.id, {
-        failedLoginAttempts: 0,
-        lockedUntil: null,
-      });
+      await this.userService.resetLoginAttempts(user.id);
     }
 
     return this.openSession(
@@ -156,7 +157,7 @@ export class AuthService {
   }
 
   async me(userId: string): Promise<AuthUserProfile> {
-    const user = await this.userService.repo.findById(userId);
+    const user = await this.userService.findById(userId);
     if (!user) throw AppError.unauthorized('error-user-not-found');
     return this.toProfile(user);
   }
@@ -168,31 +169,15 @@ export class AuthService {
     const email = profile.email?.trim().toLowerCase();
     if (!email) throw AppError.unauthorized('error-invalid-credentials');
 
-    let user = await this.userService.findOne({ email });
+    let user = await this.userService.findOne({ email }, { withDeleted: true });
     if (user) {
-      if (!user.isActive) throw AppError.unauthorized('error-user-disabled');
-      if (user.lockedUntil && user.lockedUntil > new Date()) {
-        const mins = Math.max(
-          1,
-          Math.ceil((user.lockedUntil.getTime() - Date.now()) / 60_000),
-        );
-        throw AppError.unauthorized(
-          `error-account-locked-try-again-in-${mins}-minutes`,
-        );
+      if (user.deletedAt || !user.isActive) {
+        throw AppError.unauthorized('error-user-disabled');
       }
-      user = await this.userService.repo.updateById(user.id, {
-        avatar: profile.avatar,
-      });
+      assertNotLocked(user);
+      user = await this.userService.syncOAuthAvatar(user.id, profile.avatar);
     } else {
-      user = await this.userService.repo.create({
-        email,
-        firstName: profile.firstName,
-        lastName: profile.lastName,
-        provider: profile.provider,
-        avatar: profile.avatar,
-        isActive: true,
-        role: Role.USER,
-      });
+      user = await this.userService.createOAuthUser(email, profile);
     }
 
     return this.openSession(

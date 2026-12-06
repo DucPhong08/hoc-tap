@@ -1,7 +1,7 @@
 import type { Writable } from 'stream';
 import * as exceljs from 'exceljs';
 import { AppError, type ErrorDetail } from '@/common/errors/app.error';
-import { MAX_IMPORT_ROWS } from '@/infra/base/base.constants';
+import { MAX_IMPORT_ROWS } from '@/infra/repositories/common/repository.types';
 
 export type ColumnType =
   | 'string'
@@ -277,15 +277,17 @@ export async function parseExcelBuffer(
   }
 
   const out: RawSheetRow[] = [];
-  for (let r = 2; r <= sheet.rowCount; r++) {
-    const record = readSheetDataRow(sheet.getRow(r), colIndexMap);
-    if (record) out.push({ rowNumber: r, raw: record });
-  }
+  sheet.eachRow({ includeEmpty: false }, (row, rowNumber) => {
+    if (rowNumber === 1) return;
+    const record = readSheetDataRow(row, colIndexMap);
+    if (!record) return;
+    if (out.length >= MAX_IMPORT_ROWS) {
+      throw AppError.badRequest('IMPORT_MAX_ROWS_EXCEEDED');
+    }
+    out.push({ rowNumber, raw: record });
+  });
 
   if (!out.length) throw AppError.badRequest('IMPORT_EMPTY_FILE');
-  if (out.length > MAX_IMPORT_ROWS) {
-    throw AppError.badRequest('IMPORT_MAX_ROWS_EXCEEDED');
-  }
   return out;
 }
 

@@ -16,26 +16,26 @@ import {
 import * as exceljs from 'exceljs';
 import type { AddressInfo } from 'net';
 import { AppModule } from '@/app.module';
-import { SoftDeletableEntity } from '@/common/entity/base.entity';
+import { BaseEntity } from '@/common/entity/base.entity';
 import { Role } from '@/common/constants/role.constant';
 import { DB_CONTEXTS, DB_ORMS } from '@/database/database.constants';
 import { ENTITY_REGISTRY } from '@/database/entity-registry';
-import { BaseService } from '@/infra/base/base.service';
-import { ExchangeController } from '@/infra/exchange/exchange.controller';
-import {
-  defineExchangeResource,
-  type ImportCommitResult,
-  type ImportValidationResult,
+import { BaseController } from '@/infra/controllers/base.controller';
+import { ExcelColumn } from '@/infra/dto/excel-column.decorator';
+import type {
+  ImportCommitResult,
+  ImportValidationResult,
 } from '@/infra/exchange/exchange.types';
+import type { BaseRepository } from '@/infra/repositories/common/base-repository.interface';
 import {
-  BaseRepository,
   InjectRepo,
   provideRepo,
-} from '@/infra/repositories/base.repository';
+} from '@/infra/repositories/common/repository';
+import { BaseService } from '@/infra/services/base.service';
 import { User } from '@/modules/users/entities/user.entity';
 
 @Entity({ tableName: 'p5_staff_records' })
-class StaffRecord extends SoftDeletableEntity {
+class StaffRecord extends BaseEntity {
   @Property({ unique: true, length: 150 })
   email!: string;
 
@@ -59,29 +59,44 @@ class StaffRecord extends SoftDeletableEntity {
 }
 
 class CreateStaffDto {
+  @ExcelColumn({ label: 'Email', key: true, example: 'nv01@example.com' })
   @IsEmail()
   email!: string;
 
+  @ExcelColumn({
+    label: 'Họ và tên',
+    required: true,
+    example: 'Nguyễn Văn A',
+  })
   @IsString()
   fullName!: string;
 
+  @ExcelColumn({
+    label: 'Nhóm',
+    enumLabels: { vip: 'Cao cấp', staff: 'Nhân viên' },
+    example: 'staff',
+  })
   @IsOptional()
   @IsIn(['vip', 'staff'])
   tier?: 'vip' | 'staff';
 
+  @ExcelColumn({ label: 'Hạn mức', example: 100 })
   @IsOptional()
   @IsNumber()
   @Min(0)
   quota?: number;
 
+  @ExcelColumn({ label: 'Kích hoạt', example: true })
   @IsOptional()
   @IsBoolean()
   active?: boolean;
 
+  @ExcelColumn({ label: 'Ngày vào', example: '15/08/2026' })
   @IsOptional()
   @IsDate()
   joinedAt?: Date;
 
+  @ExcelColumn({ label: 'Mã PIN', sensitive: true })
   @IsOptional()
   @IsString()
   pinCode?: string;
@@ -89,58 +104,32 @@ class CreateStaffDto {
 
 let simulateMidCommitCrash = false;
 
-const StaffResource = defineExchangeResource({
+@Injectable()
+class StaffService extends BaseService<
+  StaffRecord,
+  CreateStaffDto,
+  CreateStaffDto
+> {
+  constructor(@InjectRepo(StaffRecord) repo: BaseRepository<StaffRecord>) {
+    super(repo);
+  }
+}
+
+@Controller('p5-staff')
+class StaffController extends BaseController({
   entity: StaffRecord,
-  path: 'p5-staff',
-  dto: { create: CreateStaffDto, update: CreateStaffDto },
+  softDelete: true,
+  dto: {
+    create: CreateStaffDto,
+    update: CreateStaffDto,
+    import: CreateStaffDto,
+  },
   query: {
     filterable: ['email', 'tier', 'active'],
     sortable: ['createdAt', 'email', 'quota'],
     searchable: ['email', 'fullName'],
   },
-  columns: {
-    email: {
-      label: 'Email',
-      type: 'email',
-      required: true,
-      key: true,
-      example: 'nv01@example.com',
-    },
-    fullName: {
-      label: 'Họ và tên',
-      type: 'string',
-      required: true,
-      example: 'Nguyễn Văn A',
-    },
-    tier: {
-      label: 'Nhóm',
-      type: 'enum',
-      enumLabels: { vip: 'Cao cấp', staff: 'Nhân viên' },
-      example: 'staff',
-    },
-    quota: {
-      label: 'Hạn mức',
-      type: 'number',
-      example: 100,
-    },
-    active: {
-      label: 'Kích hoạt',
-      type: 'boolean',
-      example: true,
-    },
-    joinedAt: {
-      label: 'Ngày vào',
-      type: 'date',
-      example: '15/08/2026',
-    },
-    pinCode: {
-      label: 'Mã PIN',
-      type: 'string',
-      sensitive: true,
-    },
-  },
   import: {
-    enabled: true,
     validateBatch: (rows) =>
       rows.flatMap((row, rowIndex) =>
         row.tier === 'vip' && (row.quota ?? 0) < 50
@@ -162,24 +151,9 @@ const StaffResource = defineExchangeResource({
     },
   },
   export: {
-    enabled: true,
     fileName: 'nhan-su.xlsx',
   },
-});
-
-@Injectable()
-class StaffService extends BaseService<
-  StaffRecord,
-  CreateStaffDto,
-  CreateStaffDto
-> {
-  constructor(@InjectRepo(StaffRecord) repo: BaseRepository<StaffRecord>) {
-    super(repo);
-  }
-}
-
-@Controller(StaffResource.path)
-class StaffController extends ExchangeController(StaffResource) {
+}) {
   constructor(service: StaffService) {
     super(service);
   }

@@ -21,10 +21,10 @@ export class MigrationService implements OnModuleInit {
   }
 
   private async migrate(name: DbContext, orm: MikroORM): Promise<void> {
-    if (isProd() || orm.config.get('driver') !== PostgreSqlDriver) return;
+    if (orm.config.get('driver') !== PostgreSqlDriver) return;
 
     const prefix = `DB_${name.toUpperCase()}_`;
-    if (bool(`${prefix}SYNC_SCHEMA`)) {
+    if (!isProd() && bool(`${prefix}SYNC_SCHEMA`)) {
       await orm.schema.updateSchema();
       this.logger.warn(`[${name}] đã sync schema (không qua migration)`);
       return;

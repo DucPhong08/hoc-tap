@@ -13,6 +13,7 @@ import {
   APP_INTERCEPTOR,
   APP_PIPE,
   DiscoveryModule,
+  Reflector,
 } from '@nestjs/core';
 import { BullModule } from '@nestjs/bull';
 import { ScheduleModule } from '@nestjs/schedule';
@@ -103,9 +104,12 @@ const hasRedis = Boolean(process.env.REDIS_HOST);
     { provide: APP_GUARD, useClass: RolesGuard },
     {
       provide: APP_INTERCEPTOR,
-      inject: [ConfigService],
-      useFactory: (config: ConfigService) =>
-        new TimeoutInterceptor(config.get<number>('app.timeout') ?? 15_000),
+      inject: [ConfigService, Reflector],
+      useFactory: (config: ConfigService, reflector: Reflector) =>
+        new TimeoutInterceptor(
+          config.get<number>('app.timeout') ?? 15_000,
+          reflector,
+        ),
     },
     { provide: APP_INTERCEPTOR, useClass: ClassSerializerInterceptor },
     { provide: APP_INTERCEPTOR, useClass: TransformInterceptor },

@@ -164,6 +164,16 @@ export class RedisCacheService implements OnModuleInit, OnModuleDestroy {
     return this.delByPattern('*');
   }
 
+  tryLock(key: string, ttlSec: number): Promise<boolean> {
+    return this.run(async (client) => {
+      const res = await client.set(this.fullKey(`lock:${key}`), '1', {
+        NX: true,
+        EX: ttlSec,
+      });
+      return res === 'OK';
+    }, true);
+  }
+
   has(key: string): Promise<boolean> {
     return this.run(
       async (client) => (await client.exists(this.fullKey(key))) > 0,

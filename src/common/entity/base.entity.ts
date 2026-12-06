@@ -11,9 +11,13 @@ import {
 export const SOFT_DELETE_FILTER = 'softDelete';
 
 @Entity({ abstract: true })
+@Index({ properties: ['deletedAt', 'createdAt'] })
+@Filter({
+  name: SOFT_DELETE_FILTER,
+  cond: { deletedAt: null },
+  default: true,
+})
 export abstract class BaseEntity {
-  static readonly softDelete: boolean = false;
-
   @PrimaryKey({ type: 'string' })
   id: Opt<string> = randomUUID();
 
@@ -23,17 +27,6 @@ export abstract class BaseEntity {
 
   @Property({ type: 'timestamptz', onUpdate: () => new Date() })
   updatedAt: Opt<Date> = new Date();
-}
-
-@Entity({ abstract: true })
-@Index({ properties: ['deletedAt', 'createdAt'] })
-@Filter({
-  name: SOFT_DELETE_FILTER,
-  cond: { deletedAt: null },
-  default: true,
-})
-export abstract class SoftDeletableEntity extends BaseEntity {
-  static override readonly softDelete = true;
 
   @Property({ type: 'timestamptz', nullable: true, default: null })
   deletedAt: Opt<Date> | null = null;

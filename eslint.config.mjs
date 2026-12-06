@@ -36,6 +36,7 @@ export default defineConfig(
         { allowInterfaces: 'with-single-extends' },
       ],
       '@typescript-eslint/no-namespace': ['error', { allowDeclarations: true }],
+      '@typescript-eslint/no-deprecated': 'error',
       '@typescript-eslint/no-explicit-any': 'error',
       '@typescript-eslint/no-floating-promises': 'error',
       '@typescript-eslint/no-unsafe-argument': 'error',
@@ -107,11 +108,11 @@ export default defineConfig(
   {
     files: [
       'src/infra/repositories/**/*.ts',
-      'src/infra/base/**/*.ts',
+      'src/infra/services/**/*.ts',
+      'src/infra/query/**/*.ts',
+      'src/infra/dto/**/*.ts',
       'src/infra/excel/**/*.ts',
-      'src/infra/exchange/exchange.types.ts',
-      'src/infra/exchange/exchange.service.ts',
-      'src/infra/exchange/row-validator.ts',
+      'src/infra/exchange/**/*.ts',
     ],
     rules: {
       'no-restricted-imports': [

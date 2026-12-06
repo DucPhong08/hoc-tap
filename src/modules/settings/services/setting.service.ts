@@ -3,16 +3,14 @@ import { plainToInstance } from 'class-transformer';
 import { validate } from 'class-validator';
 import { AppError } from '@/common/errors/app.error';
 import { RedisCacheService } from '@/infra/cache/redis-cache.service';
-import {
-  BaseRepository,
-  InjectRepo,
-} from '@/infra/repositories/base.repository';
+import { InjectRepository } from '@/infra/repositories/common/repository';
 import {
   SETTING_SCHEMA,
   type SettingKey,
   type SettingValue,
 } from '../constants/setting-key.constant';
 import { Setting } from '../entities/setting.entity';
+import type { SettingRepository } from '../repositories/setting-repository.interface';
 
 const SETTING_CACHE_TTL_SEC = 600;
 const cacheKeyOf = (key: string): string => `setting:${key}`;
@@ -22,7 +20,7 @@ export class SettingService {
   private readonly logger = new Logger(SettingService.name);
 
   constructor(
-    @InjectRepo(Setting) private readonly repo: BaseRepository<Setting>,
+    @InjectRepository(Setting) private readonly repo: SettingRepository,
     @Optional() private readonly cache?: RedisCacheService,
   ) {}
 
@@ -59,12 +57,7 @@ export class SettingService {
       throw AppError.badRequest('error-setting-invalid');
     }
 
-    const normalized: Record<string, unknown> = { ...instance };
-    const existing = await this.repo.findOne({ key });
-    const saved = existing
-      ? await this.repo.updateById(existing.id, { value: normalized })
-      : await this.repo.create({ key, value: normalized });
-
+    const saved = await this.repo.upsertByKey(key, { ...instance });
     await this.cache?.del(cacheKeyOf(key));
     return saved;
   }

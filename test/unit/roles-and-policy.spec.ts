@@ -7,22 +7,21 @@ import { Authorize } from '@/common/decorators/authorize.decorator';
 import { Public } from '@/common/decorators/public.decorator';
 import { BaseEntity } from '@/common/entity/base.entity';
 import type { IAuthUser } from '@/common/interfaces/auth-user.interface';
-import { BaseController } from '@/infra/base/base.controller';
-import { defineResource } from '@/infra/base/resource';
+import { BaseController } from '@/infra/controllers/base.controller';
+import type { BaseControllerConfig } from '@/infra/controllers/base-controller.types';
 import { RolesGuard } from '@/common/guards/roles.guard';
 import { RoutePolicyScanner } from '@/common/guards/route-policy.scanner';
 
 @Entity()
 class DummyEntity extends BaseEntity {}
 
-const DummyResource = defineResource({
+const DummyConfig: BaseControllerConfig<DummyEntity> = {
   entity: DummyEntity,
-  path: 'dummy',
   access: {
     read: [Role.USER],
     write: [Role.ADMIN],
   },
-});
+};
 
 function mockHttpContext(
   handler: (...args: unknown[]) => unknown,
@@ -162,7 +161,7 @@ describe('Phase 2 & 4 — RolesGuard, RoutePolicyScanner & BaseController Policy
 
     it('từ chối khởi động app nếu subclass của BaseController thêm custom route quên gắn policy (sửa triệt để E3a)', async () => {
       @Controller('bad-subclass')
-      class BadSubclassController extends BaseController(DummyResource) {
+      class BadSubclassController extends BaseController(DummyConfig) {
         constructor() {
           super(undefined as never);
         }
@@ -187,7 +186,7 @@ describe('Phase 2 & 4 — RolesGuard, RoutePolicyScanner & BaseController Policy
 
     it('khởi động thành công khi mọi route (BaseController + custom) đều gắn policy tường minh; bỏ qua hàm helper thường', async () => {
       @Controller('good-subclass')
-      class GoodSubclassController extends BaseController(DummyResource) {
+      class GoodSubclassController extends BaseController(DummyConfig) {
         constructor() {
           super(undefined as never);
         }

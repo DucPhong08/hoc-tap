@@ -7,7 +7,7 @@ import { IsEmail, IsString, MaxLength, MinLength } from 'class-validator';
 import type { Server } from 'http';
 import type { AddressInfo } from 'net';
 import { AppModule } from '@/app.module';
-import { BaseEntity, SoftDeletableEntity } from '@/common/entity/base.entity';
+import { BaseEntity } from '@/common/entity/base.entity';
 import { AppError, type ErrorDetail } from '@/common/errors/app.error';
 import { Authorize } from '@/common/decorators/authorize.decorator';
 import { Role } from '@/common/constants/role.constant';
@@ -15,15 +15,16 @@ import { DB_CONTEXTS, DB_ORMS } from '@/database/database.constants';
 import { ENTITY_REGISTRY } from '@/database/entity-registry';
 import { User } from '@/modules/users/entities/user.entity';
 import { AuditLog } from '@/modules/audit-logs/entities/audit-log.entity';
-import { BaseController } from '@/infra/base/base.controller';
-import { BaseService } from '@/infra/base/base.service';
-import type { PageResult } from '@/infra/base/base.types';
-import { defineResource } from '@/infra/base/resource';
+import { BaseController } from '@/infra/controllers/base.controller';
+import { MonitoringController } from '@/infra/monitoring/monitoring.controller';
+import type { BaseRepository } from '@/infra/repositories/common/base-repository.interface';
 import {
-  BaseRepository,
   InjectRepo,
   provideRepo,
-} from '@/infra/repositories/base.repository';
+} from '@/infra/repositories/common/repository';
+import type { PageResult } from '@/infra/repositories/common/repository.types';
+import { MikroOrmRepository } from '@/infra/repositories/mikro-orm/mikro-orm.repository';
+import { BaseService } from '@/infra/services/base.service';
 
 // 1. Entity KHÔNG bật xoá mềm (kế thừa BaseEntity -> KHÔNG có cột deleted_at)
 @Entity({ tableName: 'p3_hard_tags' })
@@ -52,22 +53,6 @@ class UpdateHardTagDto {
   name?: string;
 }
 
-const HardTagResource = defineResource({
-  entity: HardTag,
-  path: 'p3-tags',
-  dto: { create: CreateHardTagDto, update: UpdateHardTagDto },
-  access: { read: 'public', write: [Role.ADMIN] },
-  routes: {
-    except: ['getOne', 'updateOne', 'deleteOne', 'updateMany', 'deleteMany'],
-  },
-  query: {
-    filterable: ['slug', 'name'],
-    sortable: ['createdAt', 'name'],
-    searchable: ['slug', 'name'],
-    maxLimit: 50,
-  },
-});
-
 @Injectable()
 class HardTagService extends BaseService<
   HardTag,
@@ -91,8 +76,22 @@ class HardTagService extends BaseService<
   }
 }
 
-@Controller(HardTagResource.path)
-class HardTagController extends BaseController(HardTagResource) {
+@Controller('p3-tags')
+class HardTagController extends BaseController({
+  entity: HardTag,
+  tag: 'p3-tags',
+  dto: { create: CreateHardTagDto, update: UpdateHardTagDto },
+  access: { read: 'public', write: [Role.ADMIN] },
+  routes: {
+    except: ['updateMany', 'deleteMany'],
+  },
+  query: {
+    filterable: ['slug', 'name'],
+    sortable: ['createdAt', 'name'],
+    searchable: ['slug', 'name'],
+    maxLimit: 50,
+  },
+}) {
   constructor(private readonly tagService: HardTagService) {
     super(tagService);
   }
@@ -110,9 +109,9 @@ class HardTagController extends BaseController(HardTagResource) {
   }
 }
 
-// 2. Entity CÓ bật xoá mềm opt-in (kế thừa SoftDeletableEntity + softDelete: true)
+// 2. Entity CÓ bật xoá mềm opt-in qua Resource (softDelete: true)
 @Entity({ tableName: 'p3_soft_accounts' })
-class SoftAccount extends SoftDeletableEntity {
+class SoftAccount extends BaseEntity {
   @Property({ unique: true })
   email!: string;
 
@@ -147,27 +146,6 @@ class UpdateSoftAccountDto {
   fullName?: string;
 }
 
-const SoftAccountResource = defineResource({
-  entity: SoftAccount,
-  path: 'p3-accounts',
-  dto: { create: CreateSoftAccountDto, update: UpdateSoftAccountDto },
-  softDelete: true,
-  access: {
-    read: [Role.USER, Role.ADMIN],
-    write: [Role.ADMIN],
-    restore: [Role.ADMIN],
-  },
-  routes: {
-    except: ['getOne', 'updateOne', 'deleteOne'],
-  },
-  query: {
-    filterable: ['email', 'role', 'isActive'],
-    sortable: ['createdAt', 'email'],
-    searchable: ['email', 'fullName'],
-    maxLimit: 20,
-  },
-});
-
 @Injectable()
 class SoftAccountService extends BaseService<
   SoftAccount,
@@ -179,8 +157,24 @@ class SoftAccountService extends BaseService<
   }
 }
 
-@Controller(SoftAccountResource.path)
-class SoftAccountController extends BaseController(SoftAccountResource) {
+@Controller('p3-accounts')
+class SoftAccountController extends BaseController({
+  entity: SoftAccount,
+  tag: 'p3-accounts',
+  dto: { create: CreateSoftAccountDto, update: UpdateSoftAccountDto },
+  softDelete: true,
+  access: {
+    read: [Role.USER, Role.ADMIN],
+    write: [Role.ADMIN],
+    restore: [Role.ADMIN],
+  },
+  query: {
+    filterable: ['email', 'role', 'isActive'],
+    sortable: ['createdAt', 'email'],
+    searchable: ['email', 'fullName'],
+    maxLimit: 20,
+  },
+}) {
   constructor(service: SoftAccountService) {
     super(service);
   }
@@ -460,17 +454,16 @@ describe('Phase 3 — Base v2 End-to-End & Dual-DB Acceptance Suite', () => {
     expect(dup.body.error.details?.[0]?.field).toBe('email');
   });
 
-  it('4. Soft Delete Opt-In (D7), Sửa E18 & 404 RECORD_NOT_FOUND (D2): HardTag không có cột deleted_at; SoftAccount ẩn dòng xoá khỏi Role.USER', async () => {
-    // Kiểm tra schema thật trong PostgreSQL: p3_hard_tags KHÔNG có cột deleted_at; settings & audit_logs cũng KHÔNG còn deleted_at!
-    // Ranh giới ORM: Connection.execute trả kết quả SQL thô theo cấu trúc cột information_schema
+  it('4. Soft Delete Opt-In theo Resource config & 404 RECORD_NOT_FOUND: HardTag xoá cứng thật khỏi DB; SoftAccount ẩn dòng xoá khỏi Role.USER', async () => {
+    // Mọi thực thể kế thừa duy nhất 1 BaseEntity chuẩn; hành vi xoá mềm do config softDelete quyết định
     const cols = await (mainOrm.em
       .getConnection()
       .execute(
         `SELECT table_name, column_name FROM information_schema.columns WHERE table_name IN ('p3_hard_tags', 'p3_soft_accounts', 'settings') AND column_name = 'deleted_at'`,
       ) as Promise<Array<{ table_name: string; column_name: string }>>);
-    expect(cols.map((c) => c.table_name)).toEqual(['p3_soft_accounts']);
+    expect(cols).toHaveLength(3);
 
-    // HardTag: DELETE xoá cứng khỏi DB, gọi lại DELETE trả 404 RECORD_NOT_FOUND
+    // HardTag (softDelete mặc định = false): DELETE xoá cứng vật lý khỏi DB, gọi lại DELETE trả 404 RECORD_NOT_FOUND
     const tag = await api<HardTag>('POST', '/p3-tags', {
       token: adminToken,
       body: { slug: 'ephemeral-tag', name: 'Temp' },
@@ -483,6 +476,10 @@ describe('Phase 3 — Base v2 End-to-End & Dual-DB Acceptance Suite', () => {
         })
       ).status,
     ).toBe(204);
+    const hardRemaining = await mainOrm.em
+      .fork()
+      .count(HardTag, { id: tag.body.data.id }, { filters: false });
+    expect(hardRemaining).toBe(0);
     const secondDelTag = await api('DELETE', `/p3-tags/${tag.body.data.id}`, {
       token: adminToken,
     });
@@ -646,7 +643,7 @@ describe('Phase 3 — Base v2 End-to-End & Dual-DB Acceptance Suite', () => {
       );
       expect(mongoOrm.config.getDriver().constructor.name).toBe('MongoDriver');
 
-      const mongoRepo = new BaseRepository(mongoOrm.em.fork(), AuditLog);
+      const mongoRepo = new MikroOrmRepository(mongoOrm.em.fork(), AuditLog);
       const createdLog = await mongoRepo.create({
         action: 'DUAL_DB_VERIFIED',
         entityType: 'user',
@@ -663,6 +660,13 @@ describe('Phase 3 — Base v2 End-to-End & Dual-DB Acceptance Suite', () => {
         code: 'RECORD_NOT_FOUND',
       });
 
+      const dualMonitor = new MonitoringController(dualOrms);
+      const dualReady = await dualMonitor.ready();
+      expect(dualReady).toMatchObject({
+        status: 'ready',
+        databases: { main: 'up', logs: 'up' },
+      });
+
       await dualApp.close();
     } finally {
       for (const orm of dualOrms) {
@@ -674,18 +678,23 @@ describe('Phase 3 — Base v2 End-to-End & Dual-DB Acceptance Suite', () => {
     }
   });
 
-  it('7. OOP Auto-SoftDelete + Base Default Limit=10 + Raw SQL & QueryBuilder tham gia cùng Transaction', async () => {
-    // 7a. defineResource tự động suy luận softDelete=true từ kế thừa SoftDeletableEntity, không cần truyền thủ công
-    const autoSoft = defineResource({
+  it('7. Opt-in SoftDelete & Import DTO Poka-Yoke + Base Default Limit=10 + Raw SQL & QueryBuilder tham gia cùng Transaction', async () => {
+    // 7a. BaseController mặc định không mở /restore khi không bật softDelete, và bắt buộc dto.import khi bật import
+    const DefaultHardCtrl = BaseController({ entity: SoftAccount });
+    const ExplicitSoftCtrl = BaseController({
       entity: SoftAccount,
-      path: 'auto-soft',
+      softDelete: true,
     });
-    const autoHard = defineResource({
-      entity: HardTag,
-      path: 'auto-hard',
-    });
-    expect(autoSoft.softDelete).toBe(true);
-    expect(autoHard.softDelete).toBe(false);
+    const defaultProto = DefaultHardCtrl.prototype as Record<string, object>;
+    const explicitProto = ExplicitSoftCtrl.prototype as Record<string, object>;
+    expect(Reflect.hasMetadata('path', defaultProto.restore!)).toBe(false);
+    expect(Reflect.hasMetadata('path', explicitProto.restore!)).toBe(true);
+    expect(() =>
+      BaseController({
+        entity: HardTag,
+        import: { enabled: true },
+      }),
+    ).toThrow(/dto\.import/);
 
     // 7b. Mặc định phân trang tại Base trả limit = 10 khi client không truyền ?limit
     const defaultPage = await api<PageResult<{ id: string }>>(
@@ -698,6 +707,9 @@ describe('Phase 3 — Base v2 End-to-End & Dual-DB Acceptance Suite', () => {
 
     // 7c. Escape hatch repo.qb() & repo.raw() chạy tham số hoá và rollback nguyên tử cùng transaction
     const tagService = app.get(HardTagService);
+    const slugMap = await tagService.repo.getMap('slug', { slug: 'nestjs' });
+    expect(slugMap.get('nestjs')?.name).toBe('NestJS');
+
     const qbCount = await tagService.repo
       .qb('t')
       .where({ slug: 'nestjs' })
@@ -794,5 +806,63 @@ describe('Phase 3 — Base v2 End-to-End & Dual-DB Acceptance Suite', () => {
       },
     );
     expect(nullNullableCol.status).toBe(200);
+
+    // 8d. PUT /users/bulk băm mật khẩu bcrypt (không lưu plaintext), AuditLog che password='[REDACTED]', và restore chặn BOLA theo scope
+    const bulkTarget = await api<{ id: string }>('POST', '/users', {
+      token: adminToken,
+      body: {
+        email: 'bulk.hash.target@example.com',
+        password: 'InitialPassword123!',
+        firstName: 'Bulk',
+        lastName: 'Target',
+      },
+    });
+    expect(bulkTarget.status).toBe(201);
+    if (!bulkTarget.body.success) throw new Error('Expected user created');
+    const bulkUserId = bulkTarget.body.data.id;
+
+    const bulkUpd = await api<{ count: number }>('PUT', '/users/bulk', {
+      token: adminToken,
+      body: {
+        ids: [bulkUserId],
+        data: { password: 'NewBulkPassword456!' },
+      },
+    });
+    expect(bulkUpd.status).toBe(200);
+
+    const dbUser = await mainOrm.em
+      .fork()
+      .findOneOrFail(User, { id: bulkUserId });
+    expect(dbUser.password).not.toBe('NewBulkPassword456!');
+    expect(dbUser.password?.startsWith('$2b$')).toBe(true);
+
+    await new Promise((r) => setTimeout(r, 80));
+    const latestLogs = await logsOrm.em
+      .fork()
+      .find(
+        AuditLog,
+        { endpoint: '/users/bulk' },
+        { orderBy: { createdAt: 'desc' }, limit: 1 },
+      );
+    expect(latestLogs[0]?.data).toMatchObject({
+      data: { password: '[REDACTED]' },
+    });
+
+    // Kiểm tra BOLA trên restore khi truyền scope khác đơn vị
+    const softSvc = app.get(SoftAccountService);
+    const scopedTarget = await softSvc.create({
+      email: 'scoped.restore@example.com',
+      fullName: 'Scoped Dept A',
+    });
+    await softSvc.deleteById(scopedTarget.id);
+    await expect(
+      softSvc.restore(scopedTarget.id, {
+        scope: { email: 'other.dept@example.com' },
+      }),
+    ).rejects.toMatchObject({ status: 404, code: 'RECORD_NOT_FOUND' });
+    const restoredInScope = await softSvc.restore(scopedTarget.id, {
+      scope: { email: 'scoped.restore@example.com' },
+    });
+    expect(restoredInScope.id).toBe(scopedTarget.id);
   });
 });

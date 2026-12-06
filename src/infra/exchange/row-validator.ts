@@ -21,6 +21,13 @@ function readProp(target: object, key: string): unknown {
   return (target as Record<string, unknown>)[key];
 }
 
+function stripUndefined(target: object): void {
+  const rec = target as Record<string, unknown>;
+  for (const key of Object.keys(rec)) {
+    if (rec[key] === undefined) delete rec[key];
+  }
+}
+
 function parseStrictDate(raw: unknown): Date | null {
   if (raw instanceof Date) return Number.isNaN(raw.getTime()) ? null : raw;
   if (typeof raw === 'number' && Number.isFinite(raw) && raw > 1) {
@@ -195,6 +202,7 @@ export function validateAndDedupeRows<C extends object>(
         whitelist: true,
       });
       if (dtoErrors.length) errors.push(...flattenDtoErrors(dtoErrors));
+      stripUndefined(dtoInstance);
     }
 
     if (errors.length) {

@@ -3,7 +3,7 @@ import * as exceljs from 'exceljs';
 import { BaseEntity } from '@/common/entity/base.entity';
 import { escapeFormula, resolveColumns } from '@/infra/excel/workbook';
 import { buildImportTemplate } from '@/infra/exchange/exchange.service';
-import { defineExchangeResource } from '@/infra/exchange/exchange.types';
+import type { ExchangeConfig } from '@/infra/exchange/exchange.types';
 import {
   reconcileConflicts,
   validateAndDedupeRows,
@@ -30,9 +30,8 @@ class SampleMember extends BaseEntity {
   createdAtDate!: Date;
 }
 
-const SampleMemberResource = defineExchangeResource({
+const SampleMemberExchange: ExchangeConfig<SampleMember> = {
   entity: SampleMember,
-  path: 'sample-members',
   columns: {
     email: {
       label: 'Email',
@@ -70,12 +69,12 @@ const SampleMemberResource = defineExchangeResource({
       import: false,
     },
   },
-});
+};
 
 describe('Phase 5 — Excel & Exchange Pure Unit Specs', () => {
   it('resolveColumns dùng chung 1 hàm cho cả import và export: ẩn sensitive khi export, ẩn example của sensitive khi import', () => {
-    const importCols = resolveColumns(SampleMemberResource.columns, 'import');
-    const exportCols = resolveColumns(SampleMemberResource.columns, 'export');
+    const importCols = resolveColumns(SampleMemberExchange.columns, 'import');
+    const exportCols = resolveColumns(SampleMemberExchange.columns, 'export');
 
     expect(importCols.map((c) => c.field)).toEqual([
       'email',
@@ -108,7 +107,7 @@ describe('Phase 5 — Excel & Exchange Pure Unit Specs', () => {
   });
 
   it('buildImportTemplate tạo đủ sheet Dữ liệu + Hướng dẫn + _Enums ẩn và gắn DataValidation theo dải ô', async () => {
-    const buf = await buildImportTemplate(SampleMemberResource);
+    const buf = await buildImportTemplate(SampleMemberExchange);
     const wb = new exceljs.Workbook();
     await wb.xlsx.load(buf as unknown as Parameters<typeof wb.xlsx.load>[0]);
 
@@ -149,7 +148,7 @@ describe('Phase 5 — Excel & Exchange Pure Unit Specs', () => {
   });
 
   it('validateAndDedupeRows + reconcileConflicts hoạt động thuần bộ nhớ với Discriminated Union', () => {
-    const cols = resolveColumns(SampleMemberResource.columns, 'import');
+    const cols = resolveColumns(SampleMemberExchange.columns, 'import');
     const keyCols = cols.filter((c) => c.key);
     const rows = validateAndDedupeRows(
       [

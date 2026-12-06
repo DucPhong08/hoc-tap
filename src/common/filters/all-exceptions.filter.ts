@@ -84,6 +84,17 @@ function resolveOrmError(
       message: t('RECORD_NOT_FOUND'),
     };
   }
+  if (
+    err instanceof Error &&
+    'code' in err &&
+    (err as { code?: unknown }).code === '22P02'
+  ) {
+    return {
+      status: HttpStatus.BAD_REQUEST,
+      code: 'VALIDATION_ERROR',
+      message: t('VALIDATION_ERROR'),
+    };
+  }
   return null;
 }
 
@@ -170,6 +181,11 @@ export class AllExceptionsFilter implements ExceptionFilter {
       this.logger.error(line, err instanceof Error ? err.stack : undefined);
     } else {
       this.logger.warn(line);
+    }
+
+    if (res.headersSent) {
+      res.end();
+      return;
     }
 
     res.status(status).json({

@@ -9,6 +9,7 @@ import type { Request } from 'express';
 import type { Observable } from 'rxjs';
 import { catchError, map } from 'rxjs/operators';
 import { getRequestId } from '@/common/context/request-trace';
+import { redactSensitive } from '@/common/utils/redact';
 import {
   AUDIT_LOG_KEY,
   AUDIT_LOG_METADATA,
@@ -47,8 +48,8 @@ function buildInitialAuditLog(
       uId: props.uId || 'unknown',
       requestType: 'rpc',
       data: {
-        context: rpc.getContext<unknown>(),
-        data: rpc.getData<unknown>(),
+        context: redactSensitive(rpc.getContext<unknown>()),
+        data: redactSensitive(rpc.getData<unknown>()),
       },
     };
   }
@@ -80,8 +81,8 @@ function buildInitialAuditLog(
     userAgent: req.headers['user-agent'] || '',
     endpoint: req.originalUrl || req.url,
     method: req.method,
-    data: req.body as unknown,
-    query: req.query,
+    data: redactSensitive(req.body),
+    query: redactSensitive(req.query),
     param: req.params,
   };
 }

@@ -1,4 +1,4 @@
-import { PartialDto, PickDto } from '@/infra/base/dto-mapper';
+import { PartialDto, PickDto } from '@/infra/dto/dto-mapper';
 import { User } from '../entities/user.entity';
 import { CreateUserDto } from './create-user.dto';
 

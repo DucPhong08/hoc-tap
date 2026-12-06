@@ -6,13 +6,11 @@ import ms, { type StringValue } from 'ms';
 import { AppError } from '@/common/errors/app.error';
 import type { IAuthUser } from '@/common/interfaces/auth-user.interface';
 import type { AuthConfig } from '@/config/configuration';
-import {
-  BaseRepository,
-  InjectRepo,
-} from '@/infra/repositories/base.repository';
+import { InjectRepository } from '@/infra/repositories/common/repository';
 import type { User } from '@/modules/users/entities/user.entity';
 import type { JwtPayload, RequestMeta, TokenPair } from '../auth.types';
 import { SessionEntity } from '../entities/session.entity';
+import type { SessionRepository } from '../repositories/session-repository.interface';
 
 @Injectable()
 export class SessionService {
@@ -20,8 +18,8 @@ export class SessionService {
   private readonly refreshTtlMs: number;
 
   constructor(
-    @InjectRepo(SessionEntity)
-    private readonly repo: BaseRepository<SessionEntity>,
+    @InjectRepository(SessionEntity)
+    private readonly repo: SessionRepository,
     private readonly jwtService: JwtService,
     configService: ConfigService,
   ) {
@@ -144,22 +142,17 @@ export class SessionService {
     }
 
     const nextRefresh = this.generateRefresh();
-    const { count } = await this.repo.updateMany(
-      {
-        id: session.id,
-        refreshTokenHash: tokenHash,
-        isRevoked: false,
-        expiresAt: { $gt: new Date() },
-      },
-      {
-        refreshTokenHash: nextRefresh.tokenHash,
-        expiresAt: new Date(Date.now() + this.refreshTtlMs),
-        ipAddress: meta?.ipAddress ?? session.ipAddress,
-        userAgent: meta?.userAgent ?? session.userAgent,
-      },
-    );
+    const rotated = await this.repo.rotateToken({
+      sessionId: session.id,
+      currentHash: tokenHash,
+      nextHash: nextRefresh.tokenHash,
+      expiresAt: new Date(Date.now() + this.refreshTtlMs),
+      meta,
+      fallbackIp: session.ipAddress,
+      fallbackUa: session.userAgent,
+    });
 
-    if (count !== 1) {
+    if (!rotated) {
       throw AppError.unauthorized('error-invalid-refresh-token');
     }
 
@@ -171,26 +164,11 @@ export class SessionService {
     };
   }
 
-  async revoke(sessionId: string): Promise<boolean> {
-    const { count } = await this.repo.updateMany(this.repo.byId(sessionId), {
-      isRevoked: true,
-      revokedAt: new Date(),
-    });
-    return count > 0;
+  revoke(sessionId: string): Promise<boolean> {
+    return this.repo.revokeById(sessionId);
   }
 
-  async revokeAll(userId: string, exceptSessionId?: string): Promise<number> {
-    const { count } = await this.repo.updateMany(
-      {
-        user: userId,
-        isRevoked: false,
-        ...(exceptSessionId && { id: { $ne: exceptSessionId } }),
-      },
-      {
-        isRevoked: true,
-        revokedAt: new Date(),
-      },
-    );
-    return count;
+  revokeAll(userId: string, exceptSessionId?: string): Promise<number> {
+    return this.repo.revokeAllByUser(userId, exceptSessionId);
   }
 }
