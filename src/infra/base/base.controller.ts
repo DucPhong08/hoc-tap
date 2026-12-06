@@ -75,6 +75,56 @@ function attachControllerParams(proto: object): void {
   body2(proto, 'updateById', 2);
 }
 
+function createScopeHelpers<
+  E extends BaseEntity,
+  C extends object,
+  U extends object,
+  CD extends object,
+>(resource: ResourceDefinition<E, C, U, CD>) {
+  const q = (raw: RawQuery, u?: IAuthUser) => parseQuery(raw, resource, u);
+  const scopeOf = (u?: IAuthUser): RawQuery | null => {
+    if (!resource.scope) return null;
+    const clause = resource.scope(u) as RawQuery;
+    return Object.keys(clause).length > 0 ? clause : null;
+  };
+  const byIds = (svc: BaseService<E, C, U>, ids: string[], u?: IAuthUser) => {
+    const s = scopeOf(u);
+    return s
+      ? svc.repo.where({ $and: [{ id: { $in: ids } }, s] })
+      : svc.repo.byIds(ids);
+  };
+  const getId = (
+    svc: BaseService<E, C, U>,
+    id: string,
+    raw: RawQuery,
+    u?: IAuthUser,
+  ) => {
+    const opts = { withDeleted: q(raw, u).withDeleted };
+    const s = scopeOf(u);
+    return s
+      ? svc.getOne(svc.repo.where({ $and: [{ id }, s] }), opts)
+      : svc.getById(id, opts);
+  };
+  const updateId = (
+    svc: BaseService<E, C, U>,
+    id: string,
+    body: U,
+    user: IAuthUser,
+  ) => {
+    const s = scopeOf(user);
+    return s
+      ? svc.updateOne(svc.repo.where({ $and: [{ id }, s] }), body, { user })
+      : svc.updateById(id, body, { user });
+  };
+  const deleteId = (svc: BaseService<E, C, U>, id: string, user: IAuthUser) => {
+    const s = scopeOf(user);
+    return s
+      ? svc.deleteOne(svc.repo.where({ $and: [{ id }, s] }), { user })
+      : svc.deleteById(id, { user });
+  };
+  return { q, byIds, getId, updateId, deleteId };
+}
+
 export function BaseController<
   E extends BaseEntity,
   C extends object = Partial<E>,
@@ -88,7 +138,7 @@ export function BaseController<
   const ConditionDto = (resource.dto?.condition ?? EmptyDto) as Type<CD>;
   const hasConditionDto = Boolean(resource.dto?.condition);
   const BulkUpdateDto = createBulkUpdateDto(UpdateDto, resource.entity.name);
-  const q = (raw: RawQuery, u?: IAuthUser) => parseQuery(raw, resource, u);
+  const h = createScopeHelpers(resource);
 
   @ApiTags(resource.path)
   @ApiExtraModels(resource.entity, ...(hasConditionDto ? [ConditionDto] : []))
@@ -96,15 +146,15 @@ export function BaseController<
     constructor(public readonly service: BaseService<E, C, U>) {}
 
     getPage(u: IAuthUser | undefined, raw: RawQuery): Promise<PageResult<E>> {
-      const parsed = q(raw, u);
+      const parsed = h.q(raw, u);
       return this.service.getPage(parsed.where, parsed);
     }
     getMany(u: IAuthUser | undefined, raw: RawQuery): Promise<E[]> {
-      const parsed = q(raw, u);
+      const parsed = h.q(raw, u);
       return this.service.getMany(parsed.where, parsed);
     }
     getOne(u: IAuthUser | undefined, raw: RawQuery): Promise<E> {
-      const parsed = q(raw, u);
+      const parsed = h.q(raw, u);
       return this.service.getOne(parsed.where, {
         withDeleted: parsed.withDeleted,
       });
@@ -113,21 +163,21 @@ export function BaseController<
       return this.service.create(body, { user });
     }
     updateOne(user: IAuthUser, raw: RawQuery, body: U): Promise<E> {
-      return this.service.updateOne(q(raw, user).where, body, { user });
+      return this.service.updateOne(h.q(raw, user).where, body, { user });
     }
     updateMany(
       u: IAuthUser,
       b: { ids: string[]; data: U },
     ): Promise<BulkResult> {
-      return this.service.updateMany(this.service.repo.byIds(b.ids), b.data, {
+      return this.service.updateMany(h.byIds(this.service, b.ids, u), b.data, {
         user: u,
       });
     }
     deleteOne(user: IAuthUser, raw: RawQuery): Promise<void> {
-      return this.service.deleteOne(q(raw, user).where, { user });
+      return this.service.deleteOne(h.q(raw, user).where, { user });
     }
     deleteMany(u: IAuthUser, b: DeleteManyByIdsDto): Promise<BulkResult> {
-      return this.service.deleteMany(this.service.repo.byIds(b.ids), {
+      return this.service.deleteMany(h.byIds(this.service, b.ids, u), {
         user: u,
       });
     }
@@ -135,13 +185,13 @@ export function BaseController<
       return this.service.restore(id, { user });
     }
     getById(u: IAuthUser | undefined, id: string, raw: RawQuery): Promise<E> {
-      return this.service.getById(id, { withDeleted: q(raw, u).withDeleted });
+      return h.getId(this.service, id, raw, u);
     }
     updateById(user: IAuthUser, id: string, body: U): Promise<E> {
-      return this.service.updateById(id, body, { user });
+      return h.updateId(this.service, id, body, user);
     }
     deleteById(user: IAuthUser, id: string): Promise<void> {
-      return this.service.deleteById(id, { user });
+      return h.deleteId(this.service, id, user);
     }
   }
 

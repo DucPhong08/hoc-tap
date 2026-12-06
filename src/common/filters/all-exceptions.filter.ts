@@ -14,6 +14,7 @@ import {
 } from '@mikro-orm/core';
 import type { Request, Response } from 'express';
 import { I18nContext } from 'nestjs-i18n';
+import { getRequestId } from '../context/request-trace';
 import { AppError, type ErrorDetail } from '../errors/app.error';
 
 const STATUS_CODES: Record<number, string> = {
@@ -26,6 +27,7 @@ const STATUS_CODES: Record<number, string> = {
   413: 'PAYLOAD_TOO_LARGE',
   422: 'UNPROCESSABLE_ENTITY',
   429: 'TOO_MANY_REQUESTS',
+  503: 'SERVICE_UNAVAILABLE',
 };
 
 interface ResolvedError {
@@ -160,7 +162,9 @@ export class AllExceptionsFilter implements ExceptionFilter {
     };
 
     const { status, code, message, details } = resolveError(err, t);
-    const line = `[${req?.method ?? 'UNKNOWN'}] ${req?.url ?? ''} [${status}] ${code}: ${message}`;
+    const requestId = getRequestId();
+    const prefix = requestId ? `[${requestId}] ` : '';
+    const line = `${prefix}[${req?.method ?? 'UNKNOWN'}] ${req?.url ?? ''} [${status}] ${code}: ${message}`;
 
     if (status >= 500) {
       this.logger.error(line, err instanceof Error ? err.stack : undefined);
@@ -170,6 +174,7 @@ export class AllExceptionsFilter implements ExceptionFilter {
 
     res.status(status).json({
       success: false,
+      ...(requestId && { requestId }),
       error: {
         code,
         message,

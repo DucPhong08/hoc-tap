@@ -1,7 +1,8 @@
-import { Injectable, Logger, type Type } from '@nestjs/common';
+import { Injectable, Logger, Optional, type Type } from '@nestjs/common';
 import { plainToInstance } from 'class-transformer';
 import { validate } from 'class-validator';
 import { AppError } from '@/common/errors/app.error';
+import { RedisCacheService } from '@/infra/cache/redis-cache.service';
 import {
   BaseRepository,
   InjectRepo,
@@ -13,19 +14,28 @@ import {
 } from '../constants/setting-key.constant';
 import { Setting } from '../entities/setting.entity';
 
+const SETTING_CACHE_TTL_SEC = 600;
+const cacheKeyOf = (key: string): string => `setting:${key}`;
+
 @Injectable()
 export class SettingService {
   private readonly logger = new Logger(SettingService.name);
 
   constructor(
     @InjectRepo(Setting) private readonly repo: BaseRepository<Setting>,
+    @Optional() private readonly cache?: RedisCacheService,
   ) {}
 
   async get<K extends SettingKey>(
     key: K,
   ): Promise<{ key: K; value: SettingValue<K> }> {
-    const row = await this.repo.getOne({ key });
-    return { key, value: row.value as SettingValue<K> };
+    const load = async () => {
+      const row = await this.repo.getOne({ key });
+      return { key, value: row.value as SettingValue<K> };
+    };
+    return this.cache
+      ? this.cache.remember(cacheKeyOf(key), load, SETTING_CACHE_TTL_SEC)
+      : load();
   }
 
   async set<K extends SettingKey>(key: K, value: unknown): Promise<Setting> {
@@ -51,8 +61,11 @@ export class SettingService {
 
     const normalized: Record<string, unknown> = { ...instance };
     const existing = await this.repo.findOne({ key });
-    return existing
-      ? this.repo.updateById(existing.id, { value: normalized })
-      : this.repo.create({ key, value: normalized });
+    const saved = existing
+      ? await this.repo.updateById(existing.id, { value: normalized })
+      : await this.repo.create({ key, value: normalized });
+
+    await this.cache?.del(cacheKeyOf(key));
+    return saved;
   }
 }

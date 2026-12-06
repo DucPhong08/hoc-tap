@@ -19,6 +19,8 @@ import { SessionService } from './session.service';
 
 const MAX_LOGIN_ATTEMPTS = 5;
 const LOCK_DURATION_MS = 15 * 60 * 1000;
+const DUMMY_BCRYPT_HASH =
+  '$2b$10$N9qo8uLOickgx2ZMRZoMyeIjZAgcfl7p92ldGxad68LJZdL17lhWy';
 
 @Injectable()
 export class AuthService {
@@ -48,6 +50,7 @@ export class AuthService {
     const user = await this.userService.findOne({ email });
 
     if (!user?.password || user.provider !== AuthProvider.LOCAL) {
+      await bcrypt.compare(dto.password, DUMMY_BCRYPT_HASH).catch(() => false);
       this.auditQueue.dispatch({
         action: 'LOGIN_FAILED',
         entityType: 'User',
@@ -75,13 +78,11 @@ export class AuthService {
       .catch(() => false);
 
     if (!matched) {
-      const attempts = user.failedLoginAttempts + 1;
-      await this.userService.repo.updateById(user.id, {
-        failedLoginAttempts: attempts,
-        ...(attempts >= MAX_LOGIN_ATTEMPTS && {
-          lockedUntil: new Date(Date.now() + LOCK_DURATION_MS),
-        }),
-      });
+      const lockAt = new Date(Date.now() + LOCK_DURATION_MS);
+      await this.userService.repo.raw(
+        'UPDATE "users" SET "failed_login_attempts" = "failed_login_attempts" + 1, "locked_until" = CASE WHEN "failed_login_attempts" + 1 >= ? THEN ? ELSE "locked_until" END, "updated_at" = NOW() WHERE "id" = ?',
+        [MAX_LOGIN_ATTEMPTS, lockAt, user.id],
+      );
       this.auditQueue.dispatch({
         action: 'LOGIN_FAILED',
         entityType: 'User',

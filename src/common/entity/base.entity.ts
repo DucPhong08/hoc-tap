@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import {
   Entity,
   Filter,
+  Index,
   type Opt,
   PrimaryKey,
   Property,
@@ -16,6 +17,7 @@ export abstract class BaseEntity {
   @PrimaryKey({ type: 'string' })
   id: Opt<string> = randomUUID();
 
+  @Index()
   @Property({ type: 'timestamptz' })
   createdAt: Opt<Date> = new Date();
 
@@ -24,6 +26,7 @@ export abstract class BaseEntity {
 }
 
 @Entity({ abstract: true })
+@Index({ properties: ['deletedAt', 'createdAt'] })
 @Filter({
   name: SOFT_DELETE_FILTER,
   cond: { deletedAt: null },

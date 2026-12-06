@@ -28,7 +28,7 @@ export class User extends SoftDeletableEntity {
   @Property({ nullable: true, hidden: true })
   password?: string;
 
-  @Property({ nullable: true })
+  @Property({ nullable: true, length: 500 })
   avatar?: string;
 
   @Property({ default: Role.USER })

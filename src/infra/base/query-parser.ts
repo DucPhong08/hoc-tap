@@ -354,6 +354,11 @@ export function parseQuery<
     cfg?.searchable ?? [],
   );
 
+  if (resource.scope) {
+    const scoped = resource.scope(user) as Record<string, unknown>;
+    if (Object.keys(scoped).length > 0) clauses.push(scoped);
+  }
+
   const where = (
     clauses.length === 0
       ? {}

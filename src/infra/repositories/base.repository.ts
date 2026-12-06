@@ -315,6 +315,9 @@ export class BaseRepository<E extends BaseEntity> {
     data: object,
     opts?: ActionContext,
   ): Promise<E> {
+    if (Object.keys(where as object).length === 0) {
+      throw AppError.badRequest('EMPTY_FILTER_FORBIDDEN');
+    }
     const em = this.em(opts?.tx);
     const entity = await em.findOneOrFail<E, never, '*', never>(
       this.entityClass,
@@ -363,6 +366,9 @@ export class BaseRepository<E extends BaseEntity> {
   }
 
   async deleteOne(where: FilterQuery<E>, opts?: ActionContext): Promise<void> {
+    if (Object.keys(where as object).length === 0) {
+      throw AppError.badRequest('EMPTY_FILTER_FORBIDDEN');
+    }
     const { count } = await this.deleteMany(where, opts);
     if (count === 0) throw AppError.notFound('RECORD_NOT_FOUND');
   }

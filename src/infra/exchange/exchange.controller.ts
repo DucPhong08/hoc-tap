@@ -26,7 +26,7 @@ import type { BaseService } from '@/infra/base/base.service';
 import { parseQuery } from '@/infra/base/query-parser';
 import { resolveColumns } from '@/infra/excel/workbook';
 import { AppError } from '@/common/errors/app.error';
-import { AuditAction } from '@/modules/audit-logs/constants/audit-log.constant';
+import { AuditAction } from '@/common/constants/audit.constant';
 import {
   buildImportErrorWorkbook,
   buildImportTemplate,

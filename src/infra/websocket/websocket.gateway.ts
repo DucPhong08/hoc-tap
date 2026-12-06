@@ -1,4 +1,4 @@
-import { Logger } from '@nestjs/common';
+import { Inject, Logger, Optional } from '@nestjs/common';
 import {
   ConnectedSocket,
   MessageBody,
@@ -12,7 +12,10 @@ import {
 } from '@nestjs/websockets';
 import { Server, Socket } from 'socket.io';
 import type { IAuthUser } from '@/common/interfaces/auth-user.interface';
-import { SessionService } from '@/modules/auth/services/session.service';
+import {
+  WS_AUTH_VERIFIER,
+  type WsAuthVerifier,
+} from '@/common/interfaces/ws-auth.interface';
 
 interface AuthenticatedSocket extends Socket {
   userId?: string;
@@ -34,7 +37,11 @@ export class WebsocketGateway
   private readonly logger = new Logger(WebsocketGateway.name);
   private readonly userSockets = new Map<string, Set<string>>();
 
-  constructor(private readonly sessionService: SessionService) {}
+  constructor(
+    @Optional()
+    @Inject(WS_AUTH_VERIFIER)
+    private readonly authVerifier?: WsAuthVerifier,
+  ) {}
 
   afterInit(): void {
     this.logger.log('Khởi tạo WebSocket Gateway thành công');
@@ -51,16 +58,19 @@ export class WebsocketGateway
         headers.authorization?.replace(/^Bearer\s+/i, '') ??
         null;
 
-      if (!token) {
-        this.logger.warn(`Client ${client.id} kết nối không có token`);
+      if (!token || !this.authVerifier) {
+        this.logger.warn(
+          `Client ${client.id} kết nối thiếu token hoặc bộ xác thực`,
+        );
         client.disconnect();
         return;
       }
 
-      const initialAuth = this.sessionService.authenticate(token);
+      const verifier = this.authVerifier;
+      const initialAuth = verifier.authenticate(token);
       client.use((_packet, next) => {
         void initialAuth
-          .then(() => this.sessionService.authenticate(token))
+          .then(() => verifier.authenticate(token))
           .then(
             ({ user }) => {
               client.user = user;

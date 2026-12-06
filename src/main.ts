@@ -19,8 +19,12 @@ export async function bootstrap(): Promise<void> {
     logger,
   });
 
+  const appCfg = app.get(ConfigService).getOrThrow<AppConfig>('app');
+
+  app.set('trust proxy', 1);
+  app.enableShutdownHooks();
   app.useBodyParser('json', { limit: '5mb' });
-  app.enableCors({ origin: true, credentials: true });
+  app.enableCors({ origin: appCfg.corsOrigins, credentials: true });
 
   const swaggerConfig = new DocumentBuilder()
     .setTitle('API Documentation')
@@ -33,7 +37,6 @@ export async function bootstrap(): Promise<void> {
     swaggerOptions: { defaultModelsExpandDepth: -1 },
   });
 
-  const appCfg = app.get(ConfigService).getOrThrow<AppConfig>('app');
   await app.listen(appCfg.port, appCfg.host);
 }
 

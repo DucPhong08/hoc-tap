@@ -62,6 +62,7 @@ export interface ResourceDefinition<
   };
   access?: AccessPolicy;
   query?: QueryPolicy<E>;
+  scope?: (user?: IAuthUser) => FilterQuery<E>;
 }
 
 export interface ActionContext {

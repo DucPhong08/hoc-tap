@@ -1,10 +1,11 @@
-import { type AppMode, mode, num, required, secret, str } from './env';
+import { type AppMode, isProd, mode, num, required, secret, str } from './env';
 
 export interface AppConfig {
   mode: AppMode;
   host: string;
   port: number;
   timeout: number;
+  corsOrigins: boolean | string[];
 }
 
 export interface AuthConfig {
@@ -51,12 +52,24 @@ const oauthProvider = (prefix: string): OAuthProviderConfig => ({
   callbackUrl: str(`${prefix}_CALLBACK_URL`) ?? '',
 });
 
+const resolveCorsOrigins = (): boolean | string[] => {
+  const raw = str('CORS_ORIGINS');
+  if (raw) {
+    return raw
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+  }
+  return !isProd();
+};
+
 export default (): AppConfiguration => ({
   app: {
     mode: mode(),
     host: str('HOST') ?? '0.0.0.0',
     port: num('PORT') ?? 3000,
     timeout: num('REQUEST_TIMEOUT_MS') ?? 15_000,
+    corsOrigins: resolveCorsOrigins(),
   },
   auth: {
     jwtSecret: secret('JWT_SECRET', 'dev-access-secret'),

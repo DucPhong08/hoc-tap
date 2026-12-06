@@ -1,8 +1,8 @@
 import {
   Injectable,
   Logger,
-  OnModuleDestroy,
-  OnModuleInit,
+  type OnModuleDestroy,
+  type OnModuleInit,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import type { RedisClientType } from 'redis';
@@ -14,6 +14,7 @@ const SCAN_BATCH = 500;
 export class RedisCacheService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(RedisCacheService.name);
   private readonly cfg: CacheConfig;
+  private readonly inFlight = new Map<string, Promise<unknown>>();
   private client: RedisClientType | null = null;
 
   constructor(configService: ConfigService) {
@@ -87,6 +88,12 @@ export class RedisCacheService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
+  async ping(): Promise<'up' | 'disabled' | 'down'> {
+    if (!this.cfg.redis?.host) return 'disabled';
+    const pong = await this.run((client) => client.ping(), '');
+    return pong === 'PONG' ? 'up' : 'down';
+  }
+
   get<T>(key: string): Promise<T | null> {
     return this.run<T | null>(async (client) => {
       const raw = await client.get(this.fullKey(key));
@@ -98,6 +105,36 @@ export class RedisCacheService implements OnModuleInit, OnModuleDestroy {
     await this.run(async (client) => {
       await client.setEx(this.fullKey(key), ttl, JSON.stringify(value));
     }, undefined);
+  }
+
+  /**
+   * Đọc cache kèm cơ chế chống Cache Stampede (single-flight):
+   * - Nếu có sẵn trong Redis -> trả ngay.
+   * - Nếu nhiều request cùng miss một key đồng thời -> chỉ chạy `loader()` đúng 1 lần.
+   */
+  async remember<T>(
+    key: string,
+    loader: () => Promise<T>,
+    ttl = this.cfg.ttl,
+  ): Promise<T> {
+    const cached = await this.get<T>(key);
+    if (cached !== null) return cached;
+
+    const existing = this.inFlight.get(key) as Promise<T> | undefined;
+    if (existing) return existing;
+
+    const task = (async () => {
+      try {
+        const fresh = await loader();
+        await this.set(key, fresh, ttl);
+        return fresh;
+      } finally {
+        this.inFlight.delete(key);
+      }
+    })();
+
+    this.inFlight.set(key, task);
+    return task;
   }
 
   async del(key: string): Promise<void> {

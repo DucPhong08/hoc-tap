@@ -8,6 +8,7 @@ import { Reflector } from '@nestjs/core';
 import type { Request } from 'express';
 import type { Observable } from 'rxjs';
 import { catchError, map } from 'rxjs/operators';
+import { getRequestId } from '@/common/context/request-trace';
 import {
   AUDIT_LOG_KEY,
   AUDIT_LOG_METADATA,
@@ -25,13 +26,17 @@ function buildInitialAuditLog(
   kind: 'http' | 'rpc',
   props: AuditLogProps,
 ): LogActionData {
+  const requestId = getRequestId();
   const base: Partial<LogActionData> = {
     sourceId: props.sourceId,
     uCode: props.uCode,
     uName: props.uName,
     uEmail: props.uEmail,
     description: props.description,
-    metadata: { ...props.metadata },
+    metadata: {
+      ...(requestId && { requestId }),
+      ...props.metadata,
+    },
   };
 
   if (kind === 'rpc') {

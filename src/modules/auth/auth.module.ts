@@ -1,8 +1,9 @@
-import { Module } from '@nestjs/common';
+import { Global, Module } from '@nestjs/common';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { JwtModule } from '@nestjs/jwt';
 import { PassportModule } from '@nestjs/passport';
 import type { StringValue } from 'ms';
+import { WS_AUTH_VERIFIER } from '@/common/interfaces/ws-auth.interface';
 import type { AuthConfig } from '@/config/configuration';
 import { provideRepo } from '@/infra/repositories/base.repository';
 import { UsersModule } from '../users/users.module';
@@ -13,6 +14,7 @@ import { SessionService } from './services/session.service';
 import { JwtStrategy } from './strategies/jwt.strategy';
 import { FacebookStrategy, GoogleStrategy } from './strategies/oauth.strategy';
 
+@Global()
 @Module({
   imports: [
     UsersModule,
@@ -43,6 +45,7 @@ import { FacebookStrategy, GoogleStrategy } from './strategies/oauth.strategy';
       populate: { getById: ['user'], getOne: ['user'] },
     }),
     SessionService,
+    { provide: WS_AUTH_VERIFIER, useExisting: SessionService },
     AuthService,
     JwtStrategy,
     {
@@ -62,6 +65,12 @@ import { FacebookStrategy, GoogleStrategy } from './strategies/oauth.strategy';
       inject: [ConfigService],
     },
   ],
-  exports: [AuthService, SessionService, JwtStrategy, PassportModule],
+  exports: [
+    AuthService,
+    SessionService,
+    WS_AUTH_VERIFIER,
+    JwtStrategy,
+    PassportModule,
+  ],
 })
 export class AuthModule {}

@@ -87,6 +87,24 @@ export default defineConfig(
   },
 
   {
+    files: ['src/common/**/*.ts', 'src/infra/**/*.ts'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          patterns: [
+            {
+              group: ['@/modules/*', '**/modules/**'],
+              message:
+                'Tầng common và infra phải độc lập 100%, cấm import ngược từ src/modules/*.',
+            },
+          ],
+        },
+      ],
+    },
+  },
+
+  {
     files: [
       'src/infra/repositories/**/*.ts',
       'src/infra/base/**/*.ts',
@@ -104,6 +122,31 @@ export default defineConfig(
               name: 'express',
               message:
                 'Tầng base và excel không được import trực tiếp từ express.',
+            },
+          ],
+          patterns: [
+            {
+              group: ['@/modules/*', '**/modules/**'],
+              message:
+                'Tầng common và infra phải độc lập 100%, cấm import ngược từ src/modules/*.',
+            },
+          ],
+        },
+      ],
+    },
+  },
+
+  {
+    files: ['src/modules/**/entities/*.entity.ts', 'src/common/entity/**/*.ts'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          paths: [
+            {
+              name: 'class-validator',
+              message:
+                'Entity cấm gắn decorator của class-validator; hãy dùng PickDto / PartialDto để tự suy luận từ @Property.',
             },
           ],
         },
@@ -145,10 +188,7 @@ export default defineConfig(
 
   {
     rules: {
-      'prettier/prettier': [
-        'error',
-        { endOfLine: 'auto' },
-      ],
+      'prettier/prettier': ['error', { endOfLine: 'auto' }],
     },
   },
 );

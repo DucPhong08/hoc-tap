@@ -1,28 +1,13 @@
+import {
+  AUDIT_LOG_KEY,
+  AUDIT_LOG_METADATA,
+  AuditAction,
+  type AuditLogProps,
+} from '@/common/constants/audit.constant';
 import type { AuditLog } from '../entities/audit-log.entity';
 
-export const AUDIT_LOG_KEY = 'audit-log';
-export const AUDIT_LOG_METADATA = '__audit_log_metadata__';
-
-export const AuditAction = {
-  CREATE: 'CREATE',
-  UPDATE: 'UPDATE',
-  DELETE: 'DELETE',
-} as const;
-
-export type AuditAction = (typeof AuditAction)[keyof typeof AuditAction];
-
-export interface AuditLogProps {
-  action?: string;
-  description?: string;
-  sourceId?: string;
-  metadata?: Record<string, unknown>;
-  logResponse?: boolean;
-  logError?: boolean;
-  uId?: string;
-  uCode?: string;
-  uName?: string;
-  uEmail?: string;
-}
+export { AUDIT_LOG_KEY, AUDIT_LOG_METADATA, AuditAction };
+export type { AuditLogProps };
 
 export type LogActionData = Omit<
   Partial<AuditLog>,

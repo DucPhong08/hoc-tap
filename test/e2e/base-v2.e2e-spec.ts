@@ -726,4 +726,73 @@ describe('Phase 3 — Base v2 End-to-End & Dual-DB Acceptance Suite', () => {
     );
     expect(afterRollback).toHaveLength(0);
   });
+
+  it('8. Base Hardening: Readiness Probe DB thật, X-Request-Id, chặn empty filter {} trên updateOne/deleteOne và chặn null trên cột NOT NULL', async () => {
+    // 8a. Readiness probe kiểm tra SELECT 1 xuống cả 2 DB context (main, logs)
+    const readyRes = await fetch(`${baseUrl}/monitoring/ready`, {
+      headers: { 'X-Request-Id': 'req-ready-probe-01' },
+    });
+    expect(readyRes.status).toBe(200);
+    expect(readyRes.headers.get('x-request-id')).toBe('req-ready-probe-01');
+    const readyJson = (await readyRes.json()) as {
+      success: boolean;
+      data: { status: string; databases: Record<string, string> };
+    };
+    expect(readyJson).toMatchObject({
+      success: true,
+      data: {
+        status: 'ready',
+        databases: { main: 'up', logs: 'up' },
+      },
+    });
+
+    // 8b. Chặn xoá/sửa nhầm toàn bảng khi gọi deleteOne / updateOne với filter rỗng {} + đính kèm requestId vào envelope lỗi
+    const tagSvc = app.get(HardTagService);
+    await expect(tagSvc.deleteOne({})).rejects.toMatchObject({
+      status: 400,
+      code: 'EMPTY_FILTER_FORBIDDEN',
+    });
+    await expect(tagSvc.updateOne({}, { name: 'X' })).rejects.toMatchObject({
+      status: 400,
+      code: 'EMPTY_FILTER_FORBIDDEN',
+    });
+
+    const missingTagRes = await fetch(`${baseUrl}/p3-tags/missing-tag-id`, {
+      headers: { 'X-Request-Id': 'req-err-trace-02' },
+    });
+    expect(missingTagRes.status).toBe(404);
+    const missingTagBody = (await missingTagRes.json()) as {
+      success: boolean;
+      requestId?: string;
+      error: { code: string };
+    };
+    expect(missingTagBody).toMatchObject({
+      success: false,
+      requestId: 'req-err-trace-02',
+      error: { code: 'RECORD_NOT_FOUND' },
+    });
+
+    // 8c. PartialDto từ chối null trên cột NOT NULL (firstName: null -> 400) nhưng nhận null trên cột nullable: true (avatar: null -> 200)
+    const meRes = await api<{ id: string }>('GET', '/auth/me', {
+      token: adminToken,
+    });
+    if (!meRes.body.success) throw new Error('Expected /auth/me success');
+    const adminId = meRes.body.data.id;
+
+    const nullNotNullCol = await api('PUT', `/users/${adminId}`, {
+      token: adminToken,
+      body: { firstName: null },
+    });
+    expect(nullNotNullCol.status).toBe(400);
+
+    const nullNullableCol = await api<{ avatar: string | null }>(
+      'PUT',
+      `/users/${adminId}`,
+      {
+        token: adminToken,
+        body: { avatar: null },
+      },
+    );
+    expect(nullNullableCol.status).toBe(200);
+  });
 });

@@ -656,6 +656,20 @@ describe('Phase 4 — Full System E2E, Role Matrix, Regression Proofs & Query Me
       );
       expect(delOne.status).toBe(204);
 
+      // Gọi PUT /one hoặc DELETE /one không truyền filter bị chặn 400 EMPTY_FILTER_FORBIDDEN (không được xoá/sửa toàn bảng)
+      const emptyPutOne = await api('PUT', '/p4-probe-mixed/one', {
+        token: adminToken,
+        body: { firstName: 'Wipe' },
+      });
+      expect(emptyPutOne.status).toBe(400);
+      expect(emptyPutOne.body.error?.code).toBe('EMPTY_FILTER_FORBIDDEN');
+
+      const emptyDelOne = await api('DELETE', '/p4-probe-mixed/one', {
+        token: adminToken,
+      });
+      expect(emptyDelOne.status).toBe(400);
+      expect(emptyDelOne.body.error?.code).toBe('EMPTY_FILTER_FORBIDDEN');
+
       const delBulk = await api<{ count: number }>(
         'DELETE',
         '/p4-probe-mixed/bulk',
